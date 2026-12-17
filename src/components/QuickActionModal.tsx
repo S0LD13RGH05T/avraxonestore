@@ -10,8 +10,10 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
 import { useFinance } from '../hooks/useFinance';
 import { useToast } from '../hooks/useToast';
+import { getVisibleModules } from '../lib/moduleVisibility';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
@@ -64,8 +66,17 @@ export default function QuickActionModal({
   onClose,
   defaultAction,
 }: QuickActionModalProps) {
+  const { profile } = useAuth();
   const finance = useFinance();
   const { toast } = useToast();
+
+  const visibleModules = getVisibleModules(
+    profile?.onboardingAnswers?.workProfile,
+    finance.coupleData?.type
+  );
+  const visibleActionButtons = ACTION_BUTTONS.filter(
+    (btn) => btn.id !== 'client' || visibleModules.clients
+  );
 
   const [activeAction, setActiveAction] = useState<QuickActionType>(defaultAction || 'expense');
   const [submitting, setSubmitting] = useState(false);
@@ -381,7 +392,7 @@ export default function QuickActionModal({
     >
       {/* Action Selector */}
       <div className="mb-4 flex gap-1.5 overflow-x-auto custom-scrollbar pb-1">
-        {ACTION_BUTTONS.map((btn) => {
+        {visibleActionButtons.map((btn) => {
           const Icon = btn.icon;
           const isSelected = activeAction === btn.id;
           return (

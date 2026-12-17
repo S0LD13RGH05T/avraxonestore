@@ -201,3 +201,4 @@ export default function SettingsView({ onRetakeQuiz }: SettingsViewProps) {
     </div>
   );
 }
+

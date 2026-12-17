@@ -1,327 +1,350 @@
-import React, { useState } from 'react';
-import { useFinance } from '../hooks/useFinance';
-import { formatCurrency, cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  ArrowUpRight, 
-  ArrowDownRight,
-  CreditCard,
-  CalendarDays,
-  TrendingUp,
-  RotateCcw,
-  X,
-  Plus
-} from 'lucide-react';
-import { 
-  format, 
-  addMonths, 
-  subMonths, 
-  startOfMonth, 
-  endOfMonth, 
-  startOfWeek, 
-  endOfWeek, 
-  isSameMonth, 
-  isSameDay, 
-  eachDayOfInterval 
+import React, { useMemo, useState } from 'react';
+import {
+  addMonths,
+  eachDayOfInterval,
+  endOfMonth,
+  format,
+  isSameDay,
+  isToday,
+  startOfMonth,
+  subMonths,
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Plus,
+  Repeat,
+} from 'lucide-react';
+import { useFinance } from '../hooks/useFinance';
+import { cn, formatCurrency, parseLocalDate } from '../lib/utils';
+import QuickActionModal from './QuickActionModal';
+import { Badge, Button, Card } from './ui';
+
+interface CalendarEvent {
+  id: string;
+  title: string;
+  amount: number;
+  type: 'income' | 'expense' | 'investment';
+  category: string;
+  source: 'Lançamento' | 'Dívida' | 'Compromisso' | 'Recorrente';
+}
 
 export default function FinancialCalendar() {
-  const { transactions, debts, commitments, investments } = useFinance();
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedDay, setSelectedDay] = useState<Date | null>(new Date());
+  const { transactions, debts, commitments, recurringTransactions } = useFinance();
+  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [showAddModal, setShowAddModal] = useState(false);
 
-  const monthStart = startOfMonth(currentDate);
-  const monthEnd = endOfMonth(monthStart);
-  const startDate = startOfWeek(monthStart);
-  const endDate = endOfWeek(monthEnd);
+  const daysInMonth = useMemo(
+    () =>
+      eachDayOfInterval({
+        start: startOfMonth(currentMonth),
+        end: endOfMonth(currentMonth),
+      }),
+    [currentMonth]
+  );
 
-  const days = eachDayOfInterval({ start: startDate, end: endDate });
+  const startDayOfWeek = startOfMonth(currentMonth).getDay();
 
-  const getDayTransactions = (day: Date) => {
-    return transactions.filter(t => isSameDay(new Date(t.date), day));
-  };
+  // Group all financial events by YYYY-MM-DD key
+  const eventsByDate = useMemo(() => {
+    const map: Record<string, CalendarEvent[]> = {};
+    const pushEvent = (dateStr: string | undefined, ev: CalendarEvent) => {
+      if (!dateStr) return;
+      const d = parseLocalDate(dateStr);
+      if (Number.isNaN(d.getTime())) return;
+      const key = format(d, 'yyyy-MM-dd');
+      if (!map[key]) map[key] = [];
+      map[key].push(ev);
+    };
 
-  const getDayDebts = (day: Date) => {
-    return debts.filter(d => d.dueDate && isSameDay(new Date(d.dueDate), day));
-  };
+    transactions.forEach((t) => {
+      if (t.status === 'cancelled') return;
+      pushEvent(t.date, {
+        id: `t-${t.id}`,
+        title: t.description,
+        amount: t.amount,
+        type: t.type === 'income' ? 'income' : t.type === 'investment' ? 'investment' : 'expense',
+        category: t.category,
+        source: 'Lançamento',
+      });
+    });
 
-  const getDayCommitments = (day: Date) => {
-    return commitments.filter(c => c.dueDate && isSameDay(new Date(c.dueDate), day));
-  };
+    debts
+      .filter((d) => d.status !== 'paid' && d.dueDate)
+      .forEach((d) => {
+        pushEvent(d.dueDate, {
+          id: `d-${d.id}`,
+          title: d.title,
+          amount: d.monthlyPayment,
+          type: 'expense',
+          category: 'Dívida',
+          source: 'Dívida',
+        });
+      });
 
-  const getDayInvestments = (day: Date) => {
-    return investments.filter(i => i.date && isSameDay(new Date(i.date), day));
-  };
+    commitments
+      .filter((c) => c.status === 'pending')
+      .forEach((c) => {
+        pushEvent(c.dueDate, {
+          id: `c-${c.id}`,
+          title: c.title,
+          amount: c.amount,
+          type: c.type === 'income' ? 'income' : 'expense',
+          category: c.category || 'Compromisso',
+          source: 'Compromisso',
+        });
+      });
 
-  const handleReturnToday = () => {
-    const today = new Date();
-    setCurrentDate(today);
-    setSelectedDay(today);
-  };
+    recurringTransactions
+      .filter((r) => r.isActive && r.nextDueDate)
+      .forEach((r) => {
+        pushEvent(r.nextDueDate, {
+          id: `r-${r.id}`,
+          title: r.title,
+          amount: r.amount,
+          type: r.type,
+          category: r.category,
+          source: 'Recorrente',
+        });
+      });
 
-  // Day calculations for selected day
-  const selectedDayTransactions = selectedDay ? getDayTransactions(selectedDay) : [];
-  const selectedDayDebts = selectedDay ? getDayDebts(selectedDay) : [];
-  const selectedDayCommitments = selectedDay ? getDayCommitments(selectedDay) : [];
-  const selectedDayInvestments = selectedDay ? getDayInvestments(selectedDay) : [];
+    return map;
+  }, [transactions, debts, commitments, recurringTransactions]);
 
-  const dayIncome = selectedDayTransactions
-    .filter(t => t.type === 'income')
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const dayExpense = selectedDayTransactions
-    .filter(t => t.type === 'expense')
-    .reduce((acc, t) => acc + t.amount, 0);
-
-  const dayInvestmentTotal = selectedDayInvestments
-    .reduce((acc, i) => acc + i.investedAmount, 0);
-
-  const dayNetResult = dayIncome - dayExpense - dayInvestmentTotal;
+  const selectedKey = format(selectedDate, 'yyyy-MM-dd');
+  const selectedEvents = eventsByDate[selectedKey] || [];
+  const selectedTotals = useMemo(() => {
+    const income = selectedEvents.filter((e) => e.type === 'income').reduce((a, e) => a + e.amount, 0);
+    const expense = selectedEvents.filter((e) => e.type === 'expense').reduce((a, e) => a + e.amount, 0);
+    return { income, expense };
+  }, [selectedEvents]);
 
   return (
-    <div className="bg-zinc-950 rounded-3xl border border-zinc-800 overflow-hidden shadow-2xl">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="p-6 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-4 bg-zinc-900/40">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
-            <CalendarDays className="w-5 h-5 text-blue-400" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold capitalize text-white">
-              {format(currentDate, 'MMMM yyyy', { locale: ptBR })}
-            </h2>
-            <p className="text-xs text-zinc-400">Calendário e Agenda Financeira</p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+            Calendário Financeiro
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Visualize entradas, saídas, vencimentos e recorrências dia a dia.
+          </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button 
-            onClick={handleReturnToday}
-            className="flex items-center gap-1.5 px-3 py-2 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 rounded-xl text-xs font-bold transition-all"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> HOJE
-          </button>
-          <div className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
-            <button 
-              onClick={() => setCurrentDate(subMonths(currentDate, 1))}
-              className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button 
-              onClick={() => setCurrentDate(addMonths(currentDate, 1))}
-              className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-colors"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <Button onClick={() => setShowAddModal(true)} icon={<Plus className="h-4 w-4" />}>
+          Agendar compromisso
+        </Button>
       </div>
 
-      {/* Days Legend */}
-      <div className="px-6 py-3 border-b border-zinc-800/80 bg-zinc-900/20 flex flex-wrap items-center gap-4 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Entrada</span>
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span> Saída</span>
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span> Hoje</span>
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-orange-400"></span> Compromisso / Vencimento</span>
-        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-cyan-400"></span> Investimento</span>
-      </div>
-
-      {/* Week Header */}
-      <div className="grid grid-cols-7 border-b border-zinc-800">
-        {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(day => (
-          <div key={day} className="py-3 text-center text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-            {day}
-          </div>
-        ))}
-      </div>
-
-      {/* Calendar Grid */}
-      <div className="grid grid-cols-7">
-        {days.map((day, i) => {
-          const dayTransactions = getDayTransactions(day);
-          const dayDebts = getDayDebts(day);
-          const dayComms = getDayCommitments(day);
-          const dayInvs = getDayInvestments(day);
-          
-          const isCurrentMonth = isSameMonth(day, monthStart);
-          const isToday = isSameDay(day, new Date());
-          const isSelected = selectedDay && isSameDay(day, selectedDay);
-
-          const hasIncome = dayTransactions.some(t => t.type === 'income');
-          const hasExpense = dayTransactions.some(t => t.type === 'expense');
-          const hasInvestment = dayInvs.length > 0;
-          const hasCommitment = dayDebts.length > 0 || dayComms.length > 0;
-
-          return (
-            <div 
-              key={day.toString()}
-              onClick={() => setSelectedDay(day)}
-              className={cn(
-                "min-h-[65px] sm:min-h-[90px] p-1 sm:p-2 border-r border-b border-zinc-800/80 flex flex-col justify-between transition-all cursor-pointer group hover:bg-zinc-900/50",
-                !isCurrentMonth && "opacity-30 bg-zinc-950/40",
-                i % 7 === 6 && "border-r-0",
-                isSelected && "bg-emerald-500/5 ring-1 ring-emerald-500/30"
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <span className={cn(
-                  "text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full transition-all",
-                  isToday 
-                    ? "bg-blue-500 text-white shadow-lg shadow-blue-500/30 font-black" 
-                    : isSelected 
-                      ? "bg-emerald-400 text-black font-bold" 
-                      : isCurrentMonth 
-                        ? "text-zinc-300 group-hover:text-white" 
-                        : "text-zinc-600"
-                )}>
-                  {format(day, 'd')}
-                </span>
-
-                {/* Status Indicator Dots */}
-                <div className="flex items-center gap-1">
-                  {hasIncome && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
-                  {hasExpense && <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />}
-                  {hasInvestment && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />}
-                  {hasCommitment && <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />}
-                </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Calendar Grid */}
+        <Card padding="lg" className="lg:col-span-8 rounded-3xl">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-brand bg-brand-soft text-brand">
+                <CalendarIcon className="h-4 w-4" />
               </div>
-              
-              <div className="flex flex-col gap-1 overflow-hidden mt-1">
-                {dayTransactions.slice(0, 2).map((t) => (
-                  <div 
-                    key={t.id} 
+              <h3 className="font-display text-lg font-bold capitalize text-white">
+                {format(currentMonth, 'MMMM yyyy', { locale: ptBR })}
+              </h3>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-[#0e1117] p-1">
+              <button
+                type="button"
+                onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
+                className="rounded-xl p-2 text-zinc-400 transition-colors hover:bg-white/5 hover:text-white"
+                aria-label="Mês anterior"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  setCurrentMonth(now);
+                  setSelectedDate(now);
+                }}
+                className="rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
+                className="rounded-xl p-2 text-zinc-400 transition-colors hover:bg-white/5 hover:text-white"
+                aria-label="Próximo mês"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Weekday Labels */}
+          <div className="mb-2 grid grid-cols-7 gap-1.5 text-center">
+            {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
+              <div
+                key={d}
+                className="py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500"
+              >
+                {d}
+              </div>
+            ))}
+          </div>
+
+          {/* Organic Rounded Day Cells */}
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+            {Array.from({ length: startDayOfWeek }).map((_, idx) => (
+              <div key={`empty-${idx}`} className="h-14 sm:h-16" />
+            ))}
+
+            {daysInMonth.map((day) => {
+              const key = format(day, 'yyyy-MM-dd');
+              const dayEvents = eventsByDate[key] || [];
+              const hasIncome = dayEvents.some((e) => e.type === 'income');
+              const hasExpense = dayEvents.some((e) => e.type === 'expense');
+              const isSelected = isSameDay(day, selectedDate);
+              const today = isToday(day);
+
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSelectedDate(day)}
+                  className={cn(
+                    'group relative flex h-14 flex-col items-center justify-between rounded-2xl border p-2 transition-all sm:h-16',
+                    isSelected
+                      ? 'border-brand bg-brand-soft shadow-lg shadow-emerald-500/10'
+                      : today
+                        ? 'border-white/20 bg-[#12161f]'
+                        : 'border-white/[0.05] bg-[#0d1016]/70 hover:border-white/15 hover:bg-[#12161f]'
+                  )}
+                >
+                  <span
                     className={cn(
-                      "text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-1 truncate border",
-                      t.type === 'income' 
-                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" 
-                        : "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                      'font-mono text-xs font-bold',
+                      isSelected
+                        ? 'text-brand'
+                        : today
+                          ? 'text-white'
+                          : 'text-zinc-300 group-hover:text-white'
                     )}
                   >
-                    {t.type === 'income' ? <ArrowUpRight className="w-2.5 h-2.5" /> : <ArrowDownRight className="w-2.5 h-2.5" />}
-                    {formatCurrency(t.amount)}
-                  </div>
-                ))}
-                {dayDebts.slice(0, 1).map((d) => (
-                  <div key={d.id} className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-orange-500/10 text-orange-400 border border-orange-500/20 flex items-center gap-1 truncate">
-                    <CreditCard className="w-2.5 h-2.5" />
-                    {d.title}
-                  </div>
-                ))}
-                {dayTransactions.length + dayDebts.length + dayComms.length + dayInvs.length > 2 && (
-                  <span className="text-[8px] text-zinc-500 font-bold px-1">
-                    +{dayTransactions.length + dayDebts.length + dayComms.length + dayInvs.length - 2} mais
+                    {format(day, 'd')}
                   </span>
+
+                  {/* Event Indicators */}
+                  <div className="flex items-center gap-1">
+                    {hasIncome && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                    {hasExpense && <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />}
+                    {dayEvents.length > 2 && (
+                      <span className="font-mono text-[9px] font-bold text-zinc-400">
+                        +{dayEvents.length - 2}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-4 border-t border-white/[0.06] pt-4 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" /> Entradas
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-rose-400" /> Saídas / Vencimentos
+            </span>
+          </div>
+        </Card>
+
+        {/* Selected Day Agenda */}
+        <Card padding="lg" className="lg:col-span-4 flex flex-col rounded-3xl">
+          <div className="mb-4 border-b border-white/[0.06] pb-4">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+              Agenda do dia
+            </p>
+            <h3 className="mt-0.5 font-display text-lg font-bold capitalize text-white">
+              {format(selectedDate, "EEEE, d 'de' MMMM", { locale: ptBR })}
+            </h3>
+            {selectedEvents.length > 0 && (
+              <div className="mt-3 flex gap-2">
+                {selectedTotals.income > 0 && (
+                  <Badge tone="emerald">+{formatCurrency(selectedTotals.income)}</Badge>
+                )}
+                {selectedTotals.expense > 0 && (
+                  <Badge tone="rose">-{formatCurrency(selectedTotals.expense)}</Badge>
                 )}
               </div>
-            </div>
-          );
-        })}
+            )}
+          </div>
+
+          <div className="flex-1 space-y-2.5 overflow-y-auto custom-scrollbar max-h-[420px]">
+            {selectedEvents.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <Clock className="mb-2.5 h-8 w-8 text-zinc-600" />
+                <p className="text-xs font-semibold text-zinc-300">Dia livre de vencimentos</p>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Nenhum lançamento ou conta prevista para esta data.
+                </p>
+              </div>
+            ) : (
+              selectedEvents.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-[#0e1117] p-3"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div
+                      className={cn(
+                        'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl border',
+                        ev.type === 'income'
+                          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
+                          : 'border-rose-500/25 bg-rose-500/10 text-rose-400'
+                      )}
+                    >
+                      {ev.source === 'Recorrente' ? (
+                        <Repeat className="h-3.5 w-3.5" />
+                      ) : ev.type === 'income' ? (
+                        <ArrowUpRight className="h-4 w-4" />
+                      ) : (
+                        <ArrowDownRight className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-white">{ev.title}</p>
+                      <p className="truncate text-[10px] text-zinc-400">
+                        {ev.category} • {ev.source}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={cn(
+                      'flex-shrink-0 font-mono text-xs font-bold tabular-nums',
+                      ev.type === 'income' ? 'text-emerald-400' : 'text-rose-400'
+                    )}
+                  >
+                    {ev.type === 'income' ? '+' : '-'}
+                    {formatCurrency(ev.amount)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </Card>
       </div>
 
-      {/* Selected Day Details Panel */}
-      <AnimatePresence>
-        {selectedDay && (
-          <motion.div 
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="border-t border-zinc-800 bg-zinc-900/60 overflow-hidden"
-          >
-            <div className="p-6">
-              <div className="flex flex-wrap justify-between items-center gap-4 mb-6 pb-4 border-b border-zinc-800">
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <CalendarDays className="w-5 h-5 text-emerald-400" />
-                    Detalhamento de {format(selectedDay, "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
-                  </h3>
-                  <p className="text-xs text-zinc-400">Resumo financeiro das atividades deste dia</p>
-                </div>
-                
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-3 text-xs bg-zinc-950 border border-zinc-800 px-4 py-2 rounded-xl">
-                    <span className="text-emerald-400 font-bold">+{formatCurrency(dayIncome)}</span>
-                    <span className="text-rose-400 font-bold">-{formatCurrency(dayExpense)}</span>
-                    <span className="text-zinc-500 font-bold">|</span>
-                    <span className={cn("font-extrabold", dayNetResult >= 0 ? "text-emerald-400" : "text-rose-400")}>
-                      Resultado: {formatCurrency(dayNetResult)}
-                    </span>
-                  </div>
-                  <button 
-                    onClick={() => setSelectedDay(null)} 
-                    className="p-2 text-zinc-400 hover:text-white bg-zinc-900 rounded-xl border border-zinc-800 hover:bg-zinc-800 transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {selectedDayTransactions.length === 0 && selectedDayDebts.length === 0 && selectedDayCommitments.length === 0 && selectedDayInvestments.length === 0 ? (
-                <p className="text-xs text-zinc-500 font-medium text-center py-6">Nenhum evento registrado para este dia.</p>
-              ) : (
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                  {selectedDayTransactions.map(t => (
-                    <div key={t.id} className="bg-zinc-950 p-3.5 rounded-2xl border border-zinc-800/80 flex items-center justify-between hover:border-zinc-700 transition-all">
-                      <div className="flex items-center gap-3">
-                        <div className={cn(
-                          "w-9 h-9 rounded-xl flex items-center justify-center border",
-                          t.type === 'income' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                        )}>
-                          {t.type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
-                        </div>
-                        <div>
-                          <p className="font-bold text-sm text-white">{t.description}</p>
-                          <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">{t.category}</p>
-                        </div>
-                      </div>
-                      <p className={cn("font-bold text-sm", t.type === 'income' ? 'text-emerald-400' : 'text-rose-400')}>
-                        {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
-                      </p>
-                    </div>
-                  ))}
-
-                  {selectedDayInvestments.map(inv => (
-                    <div key={inv.id} className="bg-zinc-950 p-3.5 rounded-2xl border border-cyan-500/20 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 flex items-center justify-center">
-                          <TrendingUp className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="font-bold text-sm text-white">Aporte: {inv.asset}</p>
-                          <p className="text-[10px] text-cyan-400/80 font-bold uppercase tracking-wider">{inv.category}</p>
-                        </div>
-                      </div>
-                      <p className="font-bold text-sm text-cyan-400">
-                        {formatCurrency(inv.investedAmount)}
-                      </p>
-                    </div>
-                  ))}
-
-                  {selectedDayDebts.map(d => (
-                    <div key={d.id} className="bg-zinc-950 p-3.5 rounded-2xl border border-orange-500/20 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-orange-500/10 text-orange-400 border border-orange-500/20 flex items-center justify-center">
-                          <CreditCard className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="font-bold text-sm text-white">Vencimento Dívida: {d.title}</p>
-                          <p className="text-[10px] text-orange-400/80 font-bold uppercase tracking-wider">Parcela {d.paidInstallments}/{d.totalInstallments}</p>
-                        </div>
-                      </div>
-                      <p className="font-bold text-sm text-orange-400">
-                        {formatCurrency(d.monthlyPayment)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <QuickActionModal
+        isOpen={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        defaultAction="commitment"
+      />
     </div>
   );
 }

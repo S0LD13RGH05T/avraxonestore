@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { useFinance } from '../hooks/useFinance';
 import { PRIMARY_FOCUS_LABELS } from '../constants/financeDefaults';
+import { getVisibleModules } from '../lib/moduleVisibility';
 import {
   cn,
   formatCurrency,
@@ -95,6 +96,11 @@ export default function Dashboard() {
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showRetakeQuiz, setShowRetakeQuiz] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<'week' | 'month' | 'quarter' | 'year'>('month');
+
+  const visibleModules = useMemo(
+    () => getVisibleModules(profile?.onboardingAnswers?.workProfile, finance.coupleData?.type),
+    [profile?.onboardingAnswers?.workProfile, finance.coupleData?.type]
+  );
 
   // Register Ctrl/Cmd + K global search shortcut
   useEffect(() => {
@@ -560,7 +566,7 @@ export default function Dashboard() {
               </div>
 
               {/* Secondary Strip: Investimentos / A Receber / Dívidas */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className={cn('grid grid-cols-1 gap-3', visibleModules.clients ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
                 <button
                   type="button"
                   onClick={() => setActiveTab('investments')}
@@ -577,21 +583,23 @@ export default function Dashboard() {
                   <TrendingUp className="h-4 w-4 text-sky-400/70" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('clients')}
-                  className="surface-card-interactive flex items-center justify-between rounded-2xl px-4 py-3 text-left"
-                >
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                      A Receber de Clientes
-                    </span>
-                    <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-[#f0ce91]">
-                      {formatCurrency(finance.stats.totalReceivables)}
-                    </p>
-                  </div>
-                  <Clock className="h-4 w-4 text-[#e5b96f]/70" />
-                </button>
+                {visibleModules.clients && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('clients')}
+                    className="surface-card-interactive flex items-center justify-between rounded-2xl px-4 py-3 text-left"
+                  >
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                        A Receber de Clientes
+                      </span>
+                      <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-[#f0ce91]">
+                        {formatCurrency(finance.stats.totalReceivables)}
+                      </p>
+                    </div>
+                    <Clock className="h-4 w-4 text-[#e5b96f]/70" />
+                  </button>
+                )}
 
                 <button
                   type="button"

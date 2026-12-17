@@ -17,6 +17,9 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import { useFinance } from '../hooks/useFinance';
+import { getVisibleModules, isTabVisible } from '../lib/moduleVisibility';
 import { cn } from '../lib/utils';
 import type { TabType } from '../types/finance';
 
@@ -43,7 +46,15 @@ const SECONDARY_ITEMS: Array<{
 ];
 
 export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBottomNavProps) {
+  const { profile } = useAuth();
+  const finance = useFinance();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+  const visibleModules = getVisibleModules(
+    profile?.onboardingAnswers?.workProfile,
+    finance.coupleData?.type
+  );
+  const visibleSecondary = SECONDARY_ITEMS.filter((item) => isTabVisible(item.id, visibleModules));
 
   const handleSelectTab = (tab: TabType) => {
     setActiveTab(tab);
@@ -87,7 +98,7 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
               </div>
 
               <div className="grid grid-cols-3 gap-2.5">
-                {SECONDARY_ITEMS.map((item) => {
+                {visibleSecondary.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (

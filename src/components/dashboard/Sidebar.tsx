@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useFinance } from '../../hooks/useFinance';
+import { getVisibleModules, isTabVisible } from '../../lib/moduleVisibility';
 import { cn } from '../../lib/utils';
 import type { TabType } from '../../types/finance';
 
@@ -83,6 +84,10 @@ export default function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
   const priorityModules = new Set(profile?.onboardingPlan?.priorityModules || []);
   const budgetAlertCount = finance.budgetUsage.filter((u) => u.status !== 'ok').length;
   const isBusiness = finance.coupleData?.type === 'Business';
+  const visibleModules = getVisibleModules(
+    profile?.onboardingAnswers?.workProfile,
+    finance.coupleData?.type
+  );
 
   return (
     <aside className="sticky top-0 z-30 hidden h-screen w-[264px] flex-shrink-0 flex-col border-r border-white/[0.06] bg-[#090b0f]/95 lg:flex">
@@ -199,12 +204,15 @@ export default function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
 
       {/* Grouped Navigation */}
       <nav className="flex-1 space-y-5 overflow-y-auto custom-scrollbar px-3 py-4">
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((group) => {
+          const visibleItems = group.items.filter((item) => isTabVisible(item.id, visibleModules));
+          if (visibleItems.length === 0) return null;
+          return (
           <div key={group.label} className="space-y-1">
             <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">
               {group.label}
             </p>
-            {group.items.map((item) => {
+            {visibleItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               const isPriority =
@@ -241,7 +249,8 @@ export default function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
               );
             })}
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       {/* Footer User Info */}
@@ -279,3 +288,4 @@ export default function Sidebar({ activeTab, setActiveTab }: SidebarProps) {
     </aside>
   );
 }
+
