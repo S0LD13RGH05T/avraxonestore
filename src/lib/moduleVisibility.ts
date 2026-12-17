@@ -69,3 +69,4 @@ export function isTabVisible(tab: TabType, modules: ModuleConfig): boolean {
   if (tab === 'debts') return modules.debts;
   return true;
 }
+

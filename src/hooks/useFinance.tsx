@@ -1051,6 +1051,14 @@ function useFinanceState() {
     });
   };
 
+  const toggleWorkspaceType = async (nextType: 'Personal' | 'Business') => {
+    if (!currentCoupleId) return;
+    await updateDoc(doc(db, 'couples', currentCoupleId), { type: nextType });
+    await addLog(
+      `${currentUserName} alternou o painel para ${nextType === 'Business' ? 'Profissional' : 'Pessoal'}`
+    );
+  };
+
   return {
     coupleData,
     partner,
@@ -1104,6 +1112,7 @@ function useFinanceState() {
     updateRecurringTransaction,
     deleteRecurringTransaction,
     launchRecurringTransaction,
+    toggleWorkspaceType,
     addLog,
   };
 }

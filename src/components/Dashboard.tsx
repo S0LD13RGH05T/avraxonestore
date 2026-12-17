@@ -28,7 +28,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { useFinance } from '../hooks/useFinance';
 import { PRIMARY_FOCUS_LABELS } from '../constants/financeDefaults';
-import { getVisibleModules } from '../lib/moduleVisibility';
+import { getVisibleModules, isTabVisible } from '../lib/moduleVisibility';
 import {
   cn,
   formatCurrency,
@@ -101,6 +101,15 @@ export default function Dashboard() {
     () => getVisibleModules(profile?.onboardingAnswers?.workProfile, finance.coupleData?.type),
     [profile?.onboardingAnswers?.workProfile, finance.coupleData?.type]
   );
+
+  // If user switches to Personal panel while on a Business-only tab, return to home cleanly
+  useEffect(() => {
+    if (!isTabVisible(activeTab, visibleModules)) {
+      setActiveTab('home');
+    }
+  }, [activeTab, visibleModules]);
+
+  const isBusiness = finance.coupleData?.type === 'Business';
 
   // Register Ctrl/Cmd + K global search shortcut
   useEffect(() => {
@@ -398,6 +407,15 @@ export default function Dashboard() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => finance.toggleWorkspaceType(isBusiness ? 'Personal' : 'Business')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0d1016] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 transition-colors hover:border-white/15 hover:text-white"
+              title="Alternar entre Painel Pessoal e Profissional"
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', isBusiness ? 'bg-[#e5b96f]' : 'bg-emerald-400')} />
+              <span>{isBusiness ? 'Profissional' : 'Pessoal'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowSearchModal(true)}

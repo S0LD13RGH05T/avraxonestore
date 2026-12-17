@@ -1,344 +1,587 @@
-import React, { useState } from 'react';
-import { useFinance, Client } from '../hooks/useFinance';
-import { formatCurrency, cn } from '../lib/utils';
-import { 
-  Users, 
-  Plus, 
-  Search, 
-  CheckCircle2, 
-  Clock, 
-  AlertTriangle, 
-  Trash2,
-  Phone,
-  Mail,
-  Calendar,
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
   Briefcase,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
   DollarSign,
   History,
-  ChevronDown,
-  RotateCcw
+  Kanban,
+  List,
+  Mail,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Users,
 } from 'lucide-react';
+import { useFinance, type Client } from '../hooks/useFinance';
+import { useToast } from '../hooks/useToast';
+import { cn, formatCurrency, formatDate } from '../lib/utils';
 import QuickActionModal from './QuickActionModal';
 import RegisterPaymentModal from './RegisterPaymentModal';
+import { Badge, Button, Card, ConfirmDialog, EmptyState } from './ui';
+
+type ViewMode = 'kanban' | 'list';
+
+interface KanbanColumn {
+  id: string;
+  title: string;
+  targetStatus: Client['status'];
+  statuses: Client['status'][];
+  accent: string;
+}
+
+const KANBAN_COLUMNS: KanbanColumn[] = [
+  {
+    id: 'waiting',
+    title: 'Orçamento / Aguardando',
+    targetStatus: 'AGUARDANDO',
+    statuses: ['AGUARDANDO', 'PENDENTE', 'A RECEBER'],
+    accent: 'border-amber-500/30 text-amber-300',
+  },
+  {
+    id: 'active',
+    title: 'Em Andamento',
+    targetStatus: 'ATIVO',
+    statuses: ['ATIVO'],
+    accent: 'border-sky-500/30 text-sky-300',
+  },
+  {
+    id: 'partial',
+    title: 'Parcial / Atrasado',
+    targetStatus: 'PAGAMENTO PARCIAL',
+    statuses: ['PAGAMENTO PARCIAL', 'ATRASADO'],
+    accent: 'border-rose-500/30 text-rose-300',
+  },
+  {
+    id: 'paid',
+    title: 'Pago / Concluído',
+    targetStatus: 'PAGO',
+    statuses: ['PAGO'],
+    accent: 'border-emerald-500/30 text-emerald-300',
+  },
+];
 
 export default function ClientsManager() {
   const finance = useFinance();
+  const { toast } = useToast();
+
+  const [viewMode, setViewMode] = useState<ViewMode>('kanban');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
-  
-  // Payment Modal state
+
   const [selectedClientForPayment, setSelectedClientForPayment] = useState<Client | null>(null);
   const [expandedHistoryClientId, setExpandedHistoryClientId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Client | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const filteredClients = finance.clients.filter(c => {
-    const matchesSearch = c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          c.service.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredClients = useMemo(() => {
+    const term = searchTerm.toLowerCase().trim();
+    return finance.clients.filter((c) => {
+      const matchesSearch =
+        !term ||
+        c.name.toLowerCase().includes(term) ||
+        c.service.toLowerCase().includes(term);
+      const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [finance.clients, searchTerm, statusFilter]);
 
   const totalReceivables = finance.clients
-    .filter(c => c.status !== 'PAGO' && c.status !== 'CANCELADO')
+    .filter((c) => c.status !== 'PAGO' && c.status !== 'CANCELADO')
     .reduce((acc, c) => acc + (c.remainingAmount ?? (c.totalAmount || c.amount || 0)), 0);
 
-  const totalPaidReceivables = finance.clients
-    .reduce((acc, c) => acc + (c.paidAmount || 0), 0);
+  const totalPaidReceivables = finance.clients.reduce((acc, c) => acc + (c.paidAmount || 0), 0);
+
+  const handleMoveStatus = async (client: Client, nextStatus: Client['status']) => {
+    if (client.status === nextStatus) return;
+    try {
+      await finance.updateClientStatus(client.id, nextStatus);
+      toast.success('Status atualizado', `${client.name} → ${nextStatus}`);
+    } catch {
+      toast.error('Erro ao atualizar status');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await finance.deleteClient(deleteTarget.id);
+      toast.success('Cliente removido', deleteTarget.name);
+      setDeleteTarget(null);
+    } catch {
+      toast.error('Erro ao remover cliente');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const getStatusBadge = (status: Client['status']) => {
     switch (status) {
       case 'PAGO':
         return (
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-sm shadow-emerald-500/10">
-            <CheckCircle2 className="w-3 h-3" /> PAGO
-          </span>
+          <Badge tone="emerald">
+            <CheckCircle2 className="h-3 w-3" /> PAGO
+          </Badge>
         );
       case 'PAGAMENTO PARCIAL':
         return (
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-sm shadow-cyan-500/10">
-            <Clock className="w-3 h-3 text-cyan-400 animate-pulse" /> PARCIAL
-          </span>
+          <Badge tone="sky">
+            <Clock className="h-3 w-3" /> PARCIAL
+          </Badge>
         );
       case 'ATRASADO':
         return (
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-500/10 text-rose-400 border border-rose-500/20 shadow-sm shadow-rose-500/10">
-            <AlertTriangle className="w-3 h-3" /> ATRASADO
-          </span>
+          <Badge tone="rose">
+            <AlertTriangle className="h-3 w-3" /> ATRASADO
+          </Badge>
+        );
+      case 'ATIVO':
+        return (
+          <Badge tone="sky">
+            <Briefcase className="h-3 w-3" /> ATIVO
+          </Badge>
         );
       case 'AGUARDANDO':
       case 'A RECEBER':
       case 'PENDENTE':
         return (
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-sm shadow-amber-500/10">
-            <Clock className="w-3 h-3" /> AGUARDANDO
-          </span>
+          <Badge tone="amber">
+            <Clock className="h-3 w-3" /> AGUARDANDO
+          </Badge>
         );
       default:
-        return (
-          <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-zinc-800 text-zinc-400">
-            {status}
-          </span>
-        );
+        return <Badge tone="neutral">{status}</Badge>;
     }
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-black text-white tracking-tight uppercase">Clientes e Recebíveis</h2>
-          <p className="text-xs text-zinc-400">Gestão integrada de clientes, cobranças, pagamentos parciais e movimentações financeiras</p>
-        </div>
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 px-5 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all transform active:scale-95"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" /> Novo Cliente
-        </button>
-      </div>
-
-      {/* Summary KPI Banners */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div className="bg-zinc-950 border border-amber-500/20 p-5 rounded-3xl flex items-center justify-between shadow-xl">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-              <Clock className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">Total a Receber</span>
-              <h3 className="text-2xl font-black text-amber-400 tracking-tight">{formatCurrency(totalReceivables)}</h3>
-            </div>
-          </div>
+          <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+            Clientes e Recebíveis
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Organize entregas no Kanban, registre pagamentos parciais e acompanhe o caixa.
+          </p>
         </div>
 
-        <div className="bg-zinc-950 border border-emerald-500/20 p-5 rounded-3xl flex items-center justify-between shadow-xl">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">Total Já Recebido</span>
-              <h3 className="text-2xl font-black text-emerald-400 tracking-tight">{formatCurrency(totalPaidReceivables)}</h3>
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border border-white/[0.08] bg-[#0e1117] p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                viewMode === 'kanban'
+                  ? 'bg-brand text-[#04110c]'
+                  : 'text-zinc-400 hover:text-white'
+              )}
+            >
+              <Kanban className="h-3.5 w-3.5" />
+              Kanban
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                viewMode === 'list'
+                  ? 'bg-brand text-[#04110c]'
+                  : 'text-zinc-400 hover:text-white'
+              )}
+            >
+              <List className="h-3.5 w-3.5" />
+              Lista
+            </button>
           </div>
-        </div>
 
-        <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-3xl flex items-center justify-between shadow-xl">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-white">
-              <Users className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">Clientes Cadastrados</span>
-              <h3 className="text-2xl font-black text-white tracking-tight">{finance.clients.length}</h3>
-            </div>
-          </div>
+          <Button onClick={() => setShowAddModal(true)} icon={<Plus className="h-4 w-4" />}>
+            Novo cliente
+          </Button>
         </div>
       </div>
 
-      {/* Filters and Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+      {/* KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            A Receber (Pendente)
+          </span>
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-amber-400">
+            {formatCurrency(totalReceivables)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-zinc-500">Saldo em aberto de contratos</p>
+        </Card>
+        <Card>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            Total Recebido
+          </span>
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-400">
+            {formatCurrency(totalPaidReceivables)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-zinc-500">Já integrado ao caixa</p>
+        </Card>
+        <Card>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            Clientes Ativos
+          </span>
+          <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-white">
+            {finance.clients.length}
+          </p>
+          <p className="mt-0.5 text-[11px] text-zinc-500">Base cadastrada</p>
+        </Card>
+      </div>
+
+      {/* Search & Filter */}
+      <Card padding="sm" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Buscar por nome do cliente ou serviço..."
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-all"
+            placeholder="Buscar cliente ou serviço..."
+            className="w-full rounded-xl border border-white/10 bg-[#0e1117] py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
-
-        <div className="flex gap-2 overflow-x-auto custom-scrollbar">
-          {['ALL', 'AGUARDANDO', 'PAGAMENTO PARCIAL', 'PAGO', 'ATRASADO'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={cn(
-                "px-3 py-1.5 rounded-xl text-xs font-bold transition-all border whitespace-nowrap",
-                statusFilter === st
-                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                  : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:bg-zinc-900"
-              )}
-            >
-              {st === 'ALL' ? 'Todos' : st}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Clients Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredClients.map((client) => {
-          const total = client.totalAmount || client.amount || 0;
-          const paid = client.paidAmount || 0;
-          const remaining = client.remainingAmount ?? Math.max(0, total - paid);
-          const isHistoryExpanded = expandedHistoryClientId === client.id;
-          const paymentsList = client.payments || [];
-
-          return (
-            <div 
-              key={client.id}
-              className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl flex flex-col justify-between group hover:border-zinc-700 transition-all space-y-4 shadow-xl relative overflow-hidden"
-            >
-              {/* Status Header */}
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <h4 className="font-extrabold text-base text-white tracking-tight">{client.name}</h4>
-                  <p className="text-xs text-emerald-400 font-bold flex items-center gap-1.5 mt-0.5">
-                    <Briefcase className="w-3.5 h-3.5" /> {client.service}
-                  </p>
-                </div>
-                {getStatusBadge(client.status)}
-              </div>
-
-              {/* Contacts */}
-              <div className="space-y-1.5 text-xs text-zinc-400 bg-zinc-900/40 p-3 rounded-2xl border border-zinc-800/60">
-                {client.phone && (
-                  <p className="flex items-center gap-2">
-                    <Phone className="w-3.5 h-3.5 text-zinc-500" /> {client.phone}
-                  </p>
-                )}
-                {client.email && (
-                  <p className="flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-zinc-500" /> {client.email}
-                  </p>
-                )}
-                <p className="flex items-center gap-2 text-[11px] text-zinc-400 font-bold pt-1">
-                  <Calendar className="w-3.5 h-3.5 text-blue-400" /> Vencimento: {client.paymentDate ? new Date(client.paymentDate).toLocaleDateString('pt-BR') : 'A definir'}
-                </p>
-              </div>
-
-              {/* Financial Progress Breakdown */}
-              <div className="space-y-2 pt-1">
-                <div className="grid grid-cols-3 gap-2 text-center p-3 bg-zinc-900/60 border border-zinc-800 rounded-2xl">
-                  <div>
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase block">Contratado</span>
-                    <p className="font-black text-white text-xs mt-0.5">{formatCurrency(total)}</p>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase block">Recebido</span>
-                    <p className="font-black text-emerald-400 text-xs mt-0.5">{formatCurrency(paid)}</p>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase block">Restante</span>
-                    <p className="font-black text-rose-400 text-xs mt-0.5">{formatCurrency(remaining)}</p>
-                  </div>
-                </div>
-
-                {/* Progress bar */}
-                {total > 0 && (
-                  <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-500"
-                      style={{ width: `${Math.min(100, Math.round((paid / total) * 100))}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Actions Footer */}
-              <div className="pt-3 border-t border-zinc-900 flex items-center justify-between gap-2">
+        {viewMode === 'list' && (
+          <div className="flex flex-wrap gap-1.5">
+            {(['ALL', 'AGUARDANDO', 'ATIVO', 'PAGAMENTO PARCIAL', 'PAGO', 'ATRASADO'] as const).map(
+              (st) => (
                 <button
-                  onClick={() => setSelectedClientForPayment(client)}
-                  className="flex-1 py-2.5 px-3 bg-emerald-400 hover:bg-emerald-300 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-1.5 transform active:scale-95"
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                    statusFilter === st
+                      ? 'border-brand bg-brand-soft text-brand'
+                      : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:text-zinc-200'
+                  )}
                 >
-                  <DollarSign className="w-4 h-4 stroke-[2.5]" />
-                  {remaining > 0 ? 'Registrar Pagamento' : 'Novo Pagamento'}
+                  {st === 'ALL' ? 'Todos' : st}
                 </button>
-
-                {paymentsList.length > 0 && (
-                  <button
-                    onClick={() => setExpandedHistoryClientId(isHistoryExpanded ? null : client.id)}
-                    className="p-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1"
-                    title="Histórico de Pagamentos"
-                  >
-                    <History className="w-4 h-4 text-cyan-400" />
-                    <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", isHistoryExpanded && "rotate-180")} />
-                  </button>
-                )}
-
-                <button
-                  onClick={() => {
-                    if (confirm(`Remover cliente ${client.name}?`)) finance.deleteClient(client.id);
-                  }}
-                  className="p-2.5 text-zinc-600 hover:text-rose-400 rounded-xl transition-colors hover:bg-rose-500/10"
-                  title="Remover Cliente"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Itemized Payment History Drawer */}
-              {isHistoryExpanded && paymentsList.length > 0 && (
-                <div className="pt-3 border-t border-zinc-900 space-y-2 animate-in slide-in-from-top-2">
-                  <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">
-                    Histórico de Pagamentos ({paymentsList.length})
-                  </span>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto custom-scrollbar pr-1">
-                    {paymentsList.map((p) => (
-                      <div 
-                        key={p.id}
-                        className="p-2.5 bg-zinc-900/80 border border-zinc-800 rounded-xl text-xs flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-emerald-400">+{formatCurrency(p.amount)}</span>
-                            <span className="text-[10px] bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded font-bold">{p.paymentMethod || 'PIX'}</span>
-                          </div>
-                          <p className="text-[10px] text-zinc-500 mt-0.5">
-                            {new Date(p.date).toLocaleDateString('pt-BR')} • {p.accountName || 'Geral'} {p.userName ? `• por ${p.userName}` : ''}
-                          </p>
-                        </div>
-                        
-                        <button
-                          onClick={() => {
-                            if (confirm(`Deseja estornar o pagamento de ${formatCurrency(p.amount)}? O saldo da conta será ajustado.`)) {
-                              finance.revertClientPayment(client.id, p.id);
-                            }
-                          }}
-                          className="p-1 text-zinc-500 hover:text-rose-400 rounded transition-colors"
-                          title="Estornar Pagamento"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {filteredClients.length === 0 && (
-          <div className="col-span-full py-16 text-center bg-zinc-950 border border-dashed border-zinc-800 rounded-3xl">
-            <Users className="w-12 h-12 text-zinc-600 mx-auto mb-3" />
-            <p className="text-sm font-bold text-white">Nenhum cliente encontrado.</p>
-            <p className="text-xs text-zinc-500 mt-1">Cadastre clientes para acompanhar pagamentos e movimentações automaticamente.</p>
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="mt-4 px-4 py-2 bg-emerald-400 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 hover:bg-emerald-300 transition-all inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" /> Cadastrar Primeiro Cliente
-            </button>
+              )
+            )}
           </div>
         )}
-      </div>
+      </Card>
 
-      {/* New Client Modal */}
+      {/* Empty State */}
+      {filteredClients.length === 0 ? (
+        <EmptyState
+          icon={<Users className="h-6 w-6" />}
+          title="Nenhum cliente encontrado"
+          description="Cadastre seus clientes e contratos para acompanhar entregas no Kanban e recebimentos no caixa."
+          action={
+            <Button onClick={() => setShowAddModal(true)} icon={<Plus className="h-4 w-4" />}>
+              Cadastrar primeiro cliente
+            </Button>
+          }
+        />
+      ) : viewMode === 'kanban' ? (
+        /* Mobile-first Snap-Scroll Kanban */
+        <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 lg:grid lg:grid-cols-4 lg:overflow-visible">
+          {KANBAN_COLUMNS.map((col) => {
+            const colClients = filteredClients.filter((c) => col.statuses.includes(c.status));
+            const colTotal = colClients.reduce(
+              (acc, c) => acc + (c.remainingAmount ?? (c.totalAmount || c.amount || 0)),
+              0
+            );
+
+            return (
+              <div
+                key={col.id}
+                className="min-w-[82vw] snap-center sm:min-w-[320px] lg:min-w-0 flex flex-col rounded-3xl border border-white/[0.07] bg-[#0a0c10] p-3.5 space-y-3"
+              >
+                <div className={cn('flex items-center justify-between border-b pb-2.5', col.accent)}>
+                  <div>
+                    <h3 className="font-display text-xs font-bold uppercase tracking-wider text-white">
+                      {col.title}
+                    </h3>
+                    <span className="font-mono text-[10px] text-zinc-400">
+                      {formatCurrency(colTotal)}
+                    </span>
+                  </div>
+                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] font-bold text-zinc-200">
+                    {colClients.length}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 flex-1">
+                  {colClients.map((client) => {
+                    const total = client.totalAmount ?? client.amount ?? 0;
+                    const paid = client.paidAmount ?? 0;
+                    const remaining = client.remainingAmount ?? Math.max(0, total - paid);
+                    const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+
+                    return (
+                      <div
+                        key={client.id}
+                        className="rounded-2xl border border-white/[0.07] bg-[#10131a] p-3.5 space-y-3 transition-colors hover:border-white/15"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate font-display text-sm font-bold text-white">
+                              {client.name}
+                            </p>
+                            <p className="truncate text-[11px] text-zinc-400">{client.service}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(client)}
+                            className="rounded-lg p-1 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400"
+                            aria-label={`Remover ${client.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-baseline justify-between font-mono text-xs tabular-nums">
+                            <span className="font-bold text-white">{formatCurrency(total)}</span>
+                            {remaining > 0 && (
+                              <span className="text-[10px] text-amber-400">
+                                Falta {formatCurrency(remaining)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                            <div
+                              className="h-full rounded-full bg-emerald-400 transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <select
+                            value={client.status}
+                            onChange={(e) =>
+                              handleMoveStatus(client, e.target.value as Client['status'])
+                            }
+                            aria-label="Mover etapa"
+                            className="max-w-[130px] rounded-lg border border-white/10 bg-[#0b0d11] px-2 py-1 text-[10px] font-semibold text-zinc-300 focus:border-emerald-400/60 focus:outline-none"
+                          >
+                            <option value="AGUARDANDO">Orçamento</option>
+                            <option value="ATIVO">Em Andamento</option>
+                            <option value="PAGAMENTO PARCIAL">Parcial</option>
+                            <option value="ATRASADO">Atrasado</option>
+                            <option value="PAGO">Pago</option>
+                          </select>
+
+                          {client.status !== 'PAGO' && (
+                            <Button
+                              size="sm"
+                              onClick={() => setSelectedClientForPayment(client)}
+                              className="h-7 px-2.5 text-[11px]"
+                            >
+                              Receber
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {colClients.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-white/[0.06] py-8 text-center text-[11px] text-zinc-500">
+                      Nenhum cliente nesta etapa
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* Detailed List View */
+        <div className="space-y-4">
+          {filteredClients.map((client) => {
+            const total = client.totalAmount ?? client.amount ?? 0;
+            const paid = client.paidAmount ?? 0;
+            const remaining = client.remainingAmount ?? Math.max(0, total - paid);
+            const progressPct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+            const isExpanded = expandedHistoryClientId === client.id;
+
+            return (
+              <Card key={client.id} padding="lg" className="space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h4 className="font-display text-lg font-bold text-white">{client.name}</h4>
+                      {getStatusBadge(client.status)}
+                    </div>
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-brand">
+                      <Briefcase className="h-3.5 w-3.5" /> {client.service}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-zinc-400">
+                      {client.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="h-3 w-3" /> {client.phone}
+                        </span>
+                      )}
+                      {client.email && (
+                        <span className="flex items-center gap-1">
+                          <Mail className="h-3 w-3" /> {client.email}
+                        </span>
+                      )}
+                      {client.paymentDate && (
+                        <span className="flex items-center gap-1">
+                          <Calendar className="h-3 w-3" /> Venc: {formatDate(client.paymentDate)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {client.status !== 'PAGO' && (
+                      <Button
+                        size="sm"
+                        onClick={() => setSelectedClientForPayment(client)}
+                        icon={<DollarSign className="h-3.5 w-3.5" />}
+                      >
+                        Registrar pagamento
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(client)}
+                      className="rounded-xl p-2 text-zinc-500 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                      aria-label={`Remover ${client.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-4 sm:grid-cols-3">
+                  <div className="rounded-xl border border-white/[0.06] bg-[#0e1117] p-3">
+                    <span className="text-[10px] font-bold uppercase text-zinc-500">
+                      Valor do Contrato
+                    </span>
+                    <p className="mt-0.5 font-mono text-base font-bold text-white">
+                      {formatCurrency(total)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.06] bg-[#0e1117] p-3">
+                    <span className="text-[10px] font-bold uppercase text-zinc-500">Já Pago</span>
+                    <p className="mt-0.5 font-mono text-base font-bold text-emerald-400">
+                      {formatCurrency(paid)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.06] bg-[#0e1117] p-3">
+                    <span className="text-[10px] font-bold uppercase text-zinc-500">
+                      Saldo Restante
+                    </span>
+                    <p
+                      className={cn(
+                        'mt-0.5 font-mono text-base font-bold',
+                        remaining > 0 ? 'text-amber-400' : 'text-zinc-500'
+                      )}
+                    >
+                      {formatCurrency(remaining)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-zinc-400">
+                    <span>Progresso de recebimento</span>
+                    <span className="font-mono text-brand">{progressPct}%</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {client.payments && client.payments.length > 0 && (
+                  <div className="border-t border-white/[0.06] pt-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedHistoryClientId(isExpanded ? null : client.id)
+                      }
+                      className="flex w-full items-center justify-between text-xs font-semibold text-zinc-400 hover:text-white"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <History className="h-3.5 w-3.5 text-brand" />
+                        Histórico de pagamentos ({client.payments.length})
+                      </span>
+                      <ChevronDown
+                        className={cn('h-4 w-4 transition-transform', isExpanded && 'rotate-180')}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="mt-3 space-y-2">
+                        {client.payments.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#0e1117] px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <p className="font-mono font-bold text-emerald-400">
+                                +{formatCurrency(p.amount)}
+                              </p>
+                              <p className="text-[10px] text-zinc-500">
+                                {formatDate(p.date)} • {p.accountName || 'Geral'} •{' '}
+                                {p.paymentMethod || 'PIX'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await finance.revertClientPayment(client.id, p.id);
+                                toast.info('Pagamento estornado', client.name);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-zinc-400 hover:bg-rose-500/10 hover:text-rose-400"
+                            >
+                              <RotateCcw className="h-3 w-3" /> Estornar
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
       <QuickActionModal
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
         defaultAction="client"
       />
 
-      {/* Register Payment Modal */}
       <RegisterPaymentModal
-        isOpen={!!selectedClientForPayment}
+        isOpen={Boolean(selectedClientForPayment)}
         onClose={() => setSelectedClientForPayment(null)}
         client={selectedClientForPayment}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Remover cliente?"
+        description={`"${deleteTarget?.name}" será removido da sua lista. Lançamentos já registrados no extrato permanecem intactos.`}
       />
     </div>
   );
