@@ -8,7 +8,6 @@ import {
   Clock,
   DollarSign,
   History,
-  Kanban,
   List,
   Mail,
   Phone,
@@ -25,52 +24,10 @@ import QuickActionModal from './QuickActionModal';
 import RegisterPaymentModal from './RegisterPaymentModal';
 import { Badge, Button, Card, ConfirmDialog, EmptyState } from './ui';
 
-type ViewMode = 'kanban' | 'list';
-
-interface KanbanColumn {
-  id: string;
-  title: string;
-  targetStatus: Client['status'];
-  statuses: Client['status'][];
-  accent: string;
-}
-
-const KANBAN_COLUMNS: KanbanColumn[] = [
-  {
-    id: 'waiting',
-    title: 'Orçamento / Aguardando',
-    targetStatus: 'AGUARDANDO',
-    statuses: ['AGUARDANDO', 'PENDENTE', 'A RECEBER'],
-    accent: 'border-amber-500/30 text-amber-300',
-  },
-  {
-    id: 'active',
-    title: 'Em Andamento',
-    targetStatus: 'ATIVO',
-    statuses: ['ATIVO'],
-    accent: 'border-sky-500/30 text-sky-300',
-  },
-  {
-    id: 'partial',
-    title: 'Parcial / Atrasado',
-    targetStatus: 'PAGAMENTO PARCIAL',
-    statuses: ['PAGAMENTO PARCIAL', 'ATRASADO'],
-    accent: 'border-rose-500/30 text-rose-300',
-  },
-  {
-    id: 'paid',
-    title: 'Pago / Concluído',
-    targetStatus: 'PAGO',
-    statuses: ['PAGO'],
-    accent: 'border-emerald-500/30 text-emerald-300',
-  },
-];
-
 export default function ClientsManager() {
   const finance = useFinance();
   const { toast } = useToast();
 
-  const [viewMode, setViewMode] = useState<ViewMode>('kanban');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -175,35 +132,6 @@ export default function ClientsManager() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl border border-white/[0.08] bg-[#0e1117] p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('kanban')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
-                viewMode === 'kanban'
-                  ? 'bg-brand text-[#04110c]'
-                  : 'text-zinc-400 hover:text-white'
-              )}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              Kanban
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
-                viewMode === 'list'
-                  ? 'bg-brand text-[#04110c]'
-                  : 'text-zinc-400 hover:text-white'
-              )}
-            >
-              <List className="h-3.5 w-3.5" />
-              Lista
-            </button>
-          </div>
-
           <Button onClick={() => setShowAddModal(true)} icon={<Plus className="h-4 w-4" />}>
             Novo cliente
           </Button>
@@ -253,27 +181,25 @@ export default function ClientsManager() {
             className="w-full rounded-xl border border-white/10 bg-[#0e1117] py-2 pl-9 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
-        {viewMode === 'list' && (
-          <div className="flex flex-wrap gap-1.5">
-            {(['ALL', 'AGUARDANDO', 'ATIVO', 'PAGAMENTO PARCIAL', 'PAGO', 'ATRASADO'] as const).map(
-              (st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={cn(
-                    'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                    statusFilter === st
-                      ? 'border-brand bg-brand-soft text-brand'
-                      : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:text-zinc-200'
-                  )}
-                >
-                  {st === 'ALL' ? 'Todos' : st}
-                </button>
-              )
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-1.5">
+          {(['ALL', 'AGUARDANDO', 'ATIVO', 'PAGAMENTO PARCIAL', 'PAGO', 'ATRASADO'] as const).map(
+            (st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={cn(
+                  'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                  statusFilter === st
+                    ? 'border-brand bg-brand-soft text-brand'
+                    : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:text-zinc-200'
+                )}
+              >
+                {st === 'ALL' ? 'Todos' : st}
+              </button>
+            )
+          )}
+        </div>
       </Card>
 
       {/* Empty State */}
@@ -281,128 +207,13 @@ export default function ClientsManager() {
         <EmptyState
           icon={<Users className="h-6 w-6" />}
           title="Nenhum cliente encontrado"
-          description="Cadastre seus clientes e contratos para acompanhar entregas no Kanban e recebimentos no caixa."
+          description="Cadastre seus clientes e contratos para acompanhar entregas e recebimentos no caixa."
           action={
             <Button onClick={() => setShowAddModal(true)} icon={<Plus className="h-4 w-4" />}>
               Cadastrar primeiro cliente
             </Button>
           }
         />
-      ) : viewMode === 'kanban' ? (
-        /* Mobile-first Snap-Scroll Kanban */
-        <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 lg:grid lg:grid-cols-4 lg:overflow-visible">
-          {KANBAN_COLUMNS.map((col) => {
-            const colClients = filteredClients.filter((c) => col.statuses.includes(c.status));
-            const colTotal = colClients.reduce(
-              (acc, c) => acc + (c.remainingAmount ?? (c.totalAmount || c.amount || 0)),
-              0
-            );
-
-            return (
-              <div
-                key={col.id}
-                className="min-w-[82vw] snap-center sm:min-w-[320px] lg:min-w-0 flex flex-col rounded-3xl border border-white/[0.07] bg-[#0a0c10] p-3.5 space-y-3"
-              >
-                <div className={cn('flex items-center justify-between border-b pb-2.5', col.accent)}>
-                  <div>
-                    <h3 className="font-display text-xs font-bold uppercase tracking-wider text-white">
-                      {col.title}
-                    </h3>
-                    <span className="font-mono text-[10px] text-zinc-400">
-                      {formatCurrency(colTotal)}
-                    </span>
-                  </div>
-                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] font-bold text-zinc-200">
-                    {colClients.length}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5 flex-1">
-                  {colClients.map((client) => {
-                    const total = client.totalAmount ?? client.amount ?? 0;
-                    const paid = client.paidAmount ?? 0;
-                    const remaining = client.remainingAmount ?? Math.max(0, total - paid);
-                    const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
-
-                    return (
-                      <div
-                        key={client.id}
-                        className="rounded-2xl border border-white/[0.07] bg-[#10131a] p-3.5 space-y-3 transition-colors hover:border-white/15"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate font-display text-sm font-bold text-white">
-                              {client.name}
-                            </p>
-                            <p className="truncate text-[11px] text-zinc-400">{client.service}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(client)}
-                            className="rounded-lg p-1 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400"
-                            aria-label={`Remover ${client.name}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <div className="flex items-baseline justify-between font-mono text-xs tabular-nums">
-                            <span className="font-bold text-white">{formatCurrency(total)}</span>
-                            {remaining > 0 && (
-                              <span className="text-[10px] text-amber-400">
-                                Falta {formatCurrency(remaining)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                            <div
-                              className="h-full rounded-full bg-emerald-400 transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <select
-                            value={client.status}
-                            onChange={(e) =>
-                              handleMoveStatus(client, e.target.value as Client['status'])
-                            }
-                            aria-label="Mover etapa"
-                            className="max-w-[130px] rounded-lg border border-white/10 bg-[#0b0d11] px-2 py-1 text-[10px] font-semibold text-zinc-300 focus:border-emerald-400/60 focus:outline-none"
-                          >
-                            <option value="AGUARDANDO">Orçamento</option>
-                            <option value="ATIVO">Em Andamento</option>
-                            <option value="PAGAMENTO PARCIAL">Parcial</option>
-                            <option value="ATRASADO">Atrasado</option>
-                            <option value="PAGO">Pago</option>
-                          </select>
-
-                          {client.status !== 'PAGO' && (
-                            <Button
-                              size="sm"
-                              onClick={() => setSelectedClientForPayment(client)}
-                              className="h-7 px-2.5 text-[11px]"
-                            >
-                              Receber
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {colClients.length === 0 && (
-                    <div className="rounded-2xl border border-dashed border-white/[0.06] py-8 text-center text-[11px] text-zinc-500">
-                      Nenhum cliente nesta etapa
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
       ) : (
         /* Detailed List View */
         <div className="space-y-4">
