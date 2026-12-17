@@ -44,6 +44,7 @@ interface QuickActionModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultAction?: QuickActionType | null;
+  showActionSelector?: boolean;
 }
 
 const ACTION_BUTTONS: Array<{
@@ -65,6 +66,7 @@ export default function QuickActionModal({
   isOpen,
   onClose,
   defaultAction,
+  showActionSelector = false,
 }: QuickActionModalProps) {
   const { profile } = useAuth();
   const finance = useFinance();
@@ -81,11 +83,6 @@ export default function QuickActionModal({
   const [activeAction, setActiveAction] = useState<QuickActionType>(defaultAction || 'expense');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-
-  // Smart text entry
-  const [smartText, setSmartText] = useState('');
-  const [parsing, setParsing] = useState(false);
-  const [parseOrigin, setParseOrigin] = useState<'ai' | 'smart_engine' | null>(null);
 
   // Common fields
   const [description, setDescription] = useState('');
@@ -145,8 +142,6 @@ export default function QuickActionModal({
     const target = nextAction || defaultAction || 'expense';
     setActiveAction(target);
     setErrors({});
-    setSmartText('');
-    setParseOrigin(null);
     setDescription('');
     setAmountDisplay('');
     setAmountNumeric(0);
@@ -188,36 +183,6 @@ export default function QuickActionModal({
       setCategory(incomeCategories[0] || 'Outros');
     } else if (next === 'expense' && !expenseCategories.includes(category)) {
       setCategory(expenseCategories[0] || 'Outros');
-    }
-  };
-
-  const handleSmartParse = async () => {
-    if (!smartText.trim()) return;
-    setParsing(true);
-    setErrors({});
-    try {
-      const parsed = await parseQuickTransaction(smartText, {
-        income: incomeCategories,
-        expense: expenseCategories,
-      });
-      setActiveAction(parsed.type);
-      setDescription(parsed.description);
-      if (parsed.amount > 0) {
-        setAmountNumeric(parsed.amount);
-        setAmountDisplay(numberToCurrencyInput(parsed.amount));
-      }
-      setCategory(parsed.category);
-      setPaymentMethod(parsed.paymentMethod);
-      setDate(parsed.date);
-      setParseOrigin(parsed.source);
-      toast.info(
-        'Campos preenchidos',
-        'Revise os dados abaixo e clique em Confirmar para salvar.'
-      );
-    } catch {
-      toast.error('Não foi possível interpretar o texto');
-    } finally {
-      setParsing(false);
     }
   };
 
@@ -383,80 +348,89 @@ export default function QuickActionModal({
     }
   };
 
+  const modalTitle = showActionSelector
+    ? 'Nova Operação'
+    : activeAction === 'income' || activeAction === 'expense'
+      ? 'Novo Lançamento'
+      : activeAction === 'investment'
+        ? 'Novo Investimento'
+        : activeAction === 'debt'
+          ? 'Nova Dívida'
+          : activeAction === 'client'
+            ? 'Novo Cliente'
+            : activeAction === 'goal'
+              ? 'Novo Objetivo'
+              : 'Novo Compromisso';
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Nova Operação"
-      description="Registre lançamentos manualmente ou descreva em uma frase."
+      title={modalTitle}
+      description={
+        showActionSelector
+          ? 'Escolha o tipo de registro e preencha os dados.'
+          : 'Preencha os dados abaixo para registrar.'
+      }
       icon={<Plus className="h-4 w-4" />}
       size="lg"
     >
-      {/* Action Selector */}
-      <div className="mb-4 flex gap-1.5 overflow-x-auto custom-scrollbar pb-1">
-        {visibleActionButtons.map((btn) => {
-          const Icon = btn.icon;
-          const isSelected = activeAction === btn.id;
-          return (
-            <button
-              key={btn.id}
-              type="button"
-              onClick={() => handleSwitchAction(btn.id)}
-              className={cn(
-                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition-all',
-                isSelected
-                  ? btn.activeClass
-                  : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:border-white/15 hover:text-zinc-100'
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {btn.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Smart Natural-Language Quick Entry */}
-      {(activeAction === 'expense' || activeAction === 'income') && (
-        <div className="mb-5 rounded-2xl border border-[#e5b96f]/25 bg-[#e5b96f]/[0.05] p-3.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#f0ce91]">
-              <Sparkles className="h-3 w-3" />
-              Preenchimento rápido por texto
-            </span>
-            {parseOrigin && (
-              <Badge tone={parseOrigin === 'ai' ? 'gold' : 'emerald'}>
-                {parseOrigin === 'ai' ? 'Gemini IA' : 'Automático'}
-              </Badge>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={smartText}
-              onChange={(e) => setSmartText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSmartParse();
-                }
-              }}
-              placeholder="Ex: Gastei 45,90 no iFood no crédito ontem"
-              className="flex-1 rounded-xl border border-white/10 bg-[#0b0d11] px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-[#e5b96f]/60 focus:outline-none"
-            />
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleSmartParse}
-              loading={parsing}
-              disabled={!smartText.trim()}
-              className="h-auto px-3.5"
-            >
-              Preencher
-            </Button>
-          </div>
+      {/* Action Selector: full bar only for Nova Operação; clean Entrada/Saída toggle for Novo Lançamento */}
+      {showActionSelector ? (
+        <div className="mb-5 flex gap-1.5 overflow-x-auto custom-scrollbar pb-1">
+          {visibleActionButtons.map((btn) => {
+            const Icon = btn.icon;
+            const isSelected = activeAction === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => handleSwitchAction(btn.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-semibold transition-all',
+                  isSelected
+                    ? btn.activeClass
+                    : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:border-white/15 hover:text-zinc-100'
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {btn.label}
+              </button>
+            );
+          })}
         </div>
-      )}
+      ) : (activeAction === 'expense' || activeAction === 'income') ? (
+        <div className="mb-5 grid grid-cols-2 gap-2">
+          {(['expense', 'income'] as const).map((t) => {
+            const isSelected = activeAction === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => handleSwitchAction(t)}
+                className={cn(
+                  'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition-all',
+                  isSelected
+                    ? t === 'income'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                    : 'border-white/[0.08] bg-[#0e1117] text-zinc-400 hover:text-zinc-100'
+                )}
+              >
+                {t === 'income' ? (
+                  <>
+                    <ArrowUpRight className="h-4 w-4" /> Entrada
+                  </>
+                ) : (
+                  <>
+                    <ArrowDownRight className="h-4 w-4" /> Saída
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {activeAction === 'client' ? (

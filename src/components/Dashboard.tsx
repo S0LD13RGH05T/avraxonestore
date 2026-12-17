@@ -93,6 +93,7 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [showQuickModal, setShowQuickModal] = useState(false);
   const [quickActionDefault, setQuickActionDefault] = useState<QuickActionType | null>(null);
+  const [quickShowSelector, setQuickShowSelector] = useState(false);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showRetakeQuiz, setShowRetakeQuiz] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<'week' | 'month' | 'quarter' | 'year'>('month');
@@ -140,8 +141,9 @@ export default function Dashboard() {
     }
   };
 
-  const openQuickAction = (action?: QuickActionType) => {
+  const openQuickAction = (action?: QuickActionType, withSelector: boolean = false) => {
     setQuickActionDefault(action ?? getDefaultActionForTab(activeTab));
+    setQuickShowSelector(withSelector);
     setShowQuickModal(true);
   };
 
@@ -443,7 +445,7 @@ export default function Dashboard() {
             </button>
             <Button
               size="sm"
-              onClick={() => openQuickAction()}
+              onClick={() => openQuickAction(undefined, true)}
               icon={<Plus className="h-4 w-4 stroke-[2.5]" />}
               className="h-9 px-3.5 sm:px-4"
             >
@@ -898,6 +900,7 @@ export default function Dashboard() {
         isOpen={showQuickModal}
         onClose={() => setShowQuickModal(false)}
         defaultAction={quickActionDefault}
+        showActionSelector={quickShowSelector}
       />
 
       <GlobalSearchModal
