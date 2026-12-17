@@ -1,48 +1,49 @@
 import React, { useState } from 'react';
-import { TabType } from './Dashboard';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  LayoutDashboard, 
-  ArrowLeftRight, 
-  Target, 
-  CalendarDays, 
-  Grid3X3, 
-  TrendingUp, 
-  Zap, 
-  Users, 
-  CircleAlert, 
-  BarChart3, 
-  History, 
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeftRight,
+  BarChart3,
+  CalendarDays,
+  CircleAlert,
+  Grid3X3,
+  History,
+  LayoutDashboard,
+  PieChart,
+  Repeat,
   Settings,
-  X
+  Target,
+  TrendingUp,
+  Users,
+  X,
+  Zap,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import type { TabType } from '../types/finance';
 
 interface MobileBottomNavProps {
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
 }
 
+const SECONDARY_ITEMS: Array<{
+  id: TabType;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  color: string;
+}> = [
+  { id: 'budgets', label: 'Orçamentos', icon: PieChart, color: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/25' },
+  { id: 'recurring', label: 'Recorrências', icon: Repeat, color: 'text-[#f0ce91] bg-[#e5b96f]/12 border-[#e5b96f]/25' },
+  { id: 'investments', label: 'Investimentos', icon: TrendingUp, color: 'text-sky-300 bg-sky-500/12 border-sky-500/25' },
+  { id: 'clients', label: 'Clientes', icon: Users, color: 'text-teal-300 bg-teal-500/12 border-teal-500/25' },
+  { id: 'traffic', label: 'Tráfego', icon: Zap, color: 'text-amber-300 bg-amber-500/12 border-amber-500/25' },
+  { id: 'debts', label: 'Dívidas', icon: CircleAlert, color: 'text-rose-300 bg-rose-500/12 border-rose-500/25' },
+  { id: 'reports', label: 'Relatórios', icon: BarChart3, color: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/25' },
+  { id: 'history', label: 'Histórico', icon: History, color: 'text-sky-300 bg-sky-500/12 border-sky-500/25' },
+  { id: 'settings', label: 'Ajustes', icon: Settings, color: 'text-zinc-200 bg-white/[0.06] border-white/15' },
+];
+
 export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBottomNavProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-
-  const mainNavItems = [
-    { id: 'home' as TabType, label: 'Início', icon: LayoutDashboard },
-    { id: 'transactions' as TabType, label: 'Lançamentos', icon: ArrowLeftRight },
-    // Center MENU button is handled separately
-    { id: 'goals' as TabType, label: 'Objetivos', icon: Target },
-    { id: 'calendar' as TabType, label: 'Calendário', icon: CalendarDays },
-  ];
-
-  const secondaryNavItems = [
-    { id: 'investments' as TabType, label: 'Investimentos', icon: TrendingUp, color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20' },
-    { id: 'traffic' as TabType, label: 'Tráfego Pago', icon: Zap, color: 'text-amber-400 bg-amber-500/10 border-amber-500/20' },
-    { id: 'clients' as TabType, label: 'Clientes', icon: Users, color: 'text-purple-400 bg-purple-500/10 border-purple-500/20' },
-    { id: 'debts' as TabType, label: 'Dívidas', icon: CircleAlert, color: 'text-rose-400 bg-rose-500/10 border-rose-500/20' },
-    { id: 'reports' as TabType, label: 'Relatórios', icon: BarChart3, color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' },
-    { id: 'history' as TabType, label: 'Histórico', icon: History, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
-    { id: 'settings' as TabType, label: 'Configurações', icon: Settings, color: 'text-zinc-300 bg-zinc-800/50 border-zinc-700' },
-  ];
 
   const handleSelectTab = (tab: TabType) => {
     setActiveTab(tab);
@@ -51,11 +52,9 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
 
   return (
     <>
-      {/* Expanded Grid 3x3 Overlay Sheet */}
       <AnimatePresence>
         {isMenuOpen && (
           <div className="fixed inset-0 z-40 lg:hidden">
-            {/* Backdrop */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -63,48 +62,55 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
               onClick={() => setIsMenuOpen(false)}
               className="absolute inset-0 bg-black/80 backdrop-blur-sm"
             />
-
-            {/* Expanded Menu Sheet */}
             <motion.div
-              initial={{ y: '100%', opacity: 0 }}
+              initial={{ y: 40, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: '100%', opacity: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 bg-zinc-950 border border-zinc-800 rounded-3xl p-5 shadow-2xl space-y-4"
+              exit={{ y: 40, opacity: 0 }}
+              transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+              className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 right-3 space-y-4 rounded-3xl border border-white/10 bg-[#0b0d11] p-5 shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
                 <div className="flex items-center gap-2">
-                  <Grid3X3 className="w-5 h-5 text-emerald-400" />
-                  <span className="font-extrabold text-sm text-white uppercase tracking-wider">Recursos e Módulos</span>
+                  <Grid3X3 className="h-4 w-4 text-brand" />
+                  <span className="font-display text-sm font-bold text-white">
+                    Módulos do Avrax
+                  </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setIsMenuOpen(false)}
-                  className="p-1.5 text-zinc-400 hover:text-white rounded-xl bg-zinc-900 border border-zinc-800"
+                  className="rounded-xl border border-white/10 bg-white/[0.04] p-1.5 text-zinc-400 hover:text-white"
+                  aria-label="Fechar menu"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 
-              {/* 3x3 Grid Layout */}
-              <div className="grid grid-cols-3 gap-3 pt-1">
-                {secondaryNavItems.map((item) => {
+              <div className="grid grid-cols-3 gap-2.5">
+                {SECONDARY_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (
                     <button
                       key={item.id}
+                      type="button"
                       onClick={() => handleSelectTab(item.id)}
                       className={cn(
-                        "flex flex-col items-center justify-center p-3 rounded-2xl border transition-all text-center group active:scale-95",
+                        'flex flex-col items-center justify-center rounded-2xl border p-3 text-center transition-all active:scale-95',
                         isActive
-                          ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40 ring-1 ring-emerald-500/30"
-                          : "bg-zinc-900/60 text-zinc-300 border-zinc-800/80 hover:bg-zinc-800"
+                          ? 'border-brand bg-brand-soft'
+                          : 'border-white/[0.07] bg-[#10131a] hover:border-white/15'
                       )}
                     >
-                      <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center mb-1.5 border transition-transform group-hover:scale-110", item.color)}>
-                        <Icon className="w-5 h-5" />
+                      <div
+                        className={cn(
+                          'mb-1.5 flex h-9 w-9 items-center justify-center rounded-xl border',
+                          item.color
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
                       </div>
-                      <span className="text-[11px] font-bold tracking-tight text-white leading-tight line-clamp-1">
+                      <span className="line-clamp-1 text-[11px] font-semibold text-zinc-100">
                         {item.label}
                       </span>
                     </button>
@@ -116,75 +122,71 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
         )}
       </AnimatePresence>
 
-      {/* Fixed Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-zinc-950/95 border-t border-zinc-800/90 backdrop-blur-xl lg:hidden pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 px-3 shadow-2xl">
-        <div className="grid grid-cols-5 items-center max-w-md mx-auto">
-          {/* Item 1: Início */}
-          <button
-            onClick={() => handleSelectTab(mainNavItems[0].id)}
-            className={cn(
-              "flex flex-col items-center justify-center py-1 transition-all active:scale-90",
-              activeTab === 'home' ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
-            )}
-          >
-            <LayoutDashboard className="w-5 h-5 mb-0.5" />
-            <span className="text-[10px] font-bold tracking-tight">Início</span>
-            {activeTab === 'home' && <span className="w-1 h-1 bg-emerald-400 rounded-full mt-0.5" />}
-          </button>
+      <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#080a0e]/95 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 backdrop-blur-xl lg:hidden">
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center">
+          {(
+            [
+              { id: 'home', label: 'Início', icon: LayoutDashboard },
+              { id: 'transactions', label: 'Extrato', icon: ArrowLeftRight },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                className={cn(
+                  'flex flex-col items-center justify-center py-1 transition-colors',
+                  active ? 'text-brand' : 'text-zinc-500'
+                )}
+              >
+                <Icon className="mb-0.5 h-5 w-5" />
+                <span className="text-[10px] font-semibold">{item.label}</span>
+              </button>
+            );
+          })}
 
-          {/* Item 2: Movimentações */}
-          <button
-            onClick={() => handleSelectTab(mainNavItems[1].id)}
-            className={cn(
-              "flex flex-col items-center justify-center py-1 transition-all active:scale-90",
-              activeTab === 'transactions' ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
-            )}
-          >
-            <ArrowLeftRight className="w-5 h-5 mb-0.5" />
-            <span className="text-[10px] font-bold tracking-tight">Extrato</span>
-            {activeTab === 'transactions' && <span className="w-1 h-1 bg-emerald-400 rounded-full mt-0.5" />}
-          </button>
-
-          {/* Center Prominent MENU Button (Grid3X3) */}
-          <div className="flex justify-center -mt-5 relative z-10">
+          <div className="relative z-10 -mt-5 flex justify-center">
             <button
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              type="button"
+              onClick={() => setIsMenuOpen((v) => !v)}
+              aria-label="Abrir todos os módulos"
               className={cn(
-                "w-13 h-13 rounded-2xl flex flex-col items-center justify-center border-2 transition-all transform active:scale-90 shadow-xl",
+                'flex h-12 w-12 items-center justify-center rounded-2xl border transition-all active:scale-90',
                 isMenuOpen
-                  ? "bg-emerald-400 text-black border-emerald-300 shadow-emerald-500/40 rotate-45"
-                  : "bg-zinc-950 text-emerald-400 border-emerald-500/60 shadow-emerald-500/20 hover:border-emerald-400"
+                  ? 'rotate-45 border-transparent bg-brand text-[#04110c] shadow-brand'
+                  : 'border-brand bg-[#0c0f15] text-brand shadow-lg'
               )}
             >
-              <Grid3X3 className="w-6 h-6 stroke-[2.5]" />
+              <Grid3X3 className="h-5 w-5" />
             </button>
           </div>
 
-          {/* Item 4: Objetivos */}
-          <button
-            onClick={() => handleSelectTab(mainNavItems[2].id)}
-            className={cn(
-              "flex flex-col items-center justify-center py-1 transition-all active:scale-90",
-              activeTab === 'goals' ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
-            )}
-          >
-            <Target className="w-5 h-5 mb-0.5" />
-            <span className="text-[10px] font-bold tracking-tight">Objetivos</span>
-            {activeTab === 'goals' && <span className="w-1 h-1 bg-emerald-400 rounded-full mt-0.5" />}
-          </button>
-
-          {/* Item 5: Calendário */}
-          <button
-            onClick={() => handleSelectTab(mainNavItems[3].id)}
-            className={cn(
-              "flex flex-col items-center justify-center py-1 transition-all active:scale-90",
-              activeTab === 'calendar' ? "text-emerald-400" : "text-zinc-500 hover:text-zinc-300"
-            )}
-          >
-            <CalendarDays className="w-5 h-5 mb-0.5" />
-            <span className="text-[10px] font-bold tracking-tight">Agenda</span>
-            {activeTab === 'calendar' && <span className="w-1 h-1 bg-emerald-400 rounded-full mt-0.5" />}
-          </button>
+          {(
+            [
+              { id: 'goals', label: 'Objetivos', icon: Target },
+              { id: 'calendar', label: 'Agenda', icon: CalendarDays },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                className={cn(
+                  'flex flex-col items-center justify-center py-1 transition-colors',
+                  active ? 'text-brand' : 'text-zinc-500'
+                )}
+              >
+                <Icon className="mb-0.5 h-5 w-5" />
+                <span className="text-[10px] font-semibold">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       </nav>
     </>

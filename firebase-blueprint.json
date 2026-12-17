@@ -2,29 +2,59 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile and individual settings",
+      "description": "User profile, workspace memberships, and onboarding financial profile",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
-        "email": { "type": "string" },
-        "displayName": { "type": "string" },
-        "coupleId": { "type": "string" },
+        "email": { "type": ["string", "null"] },
+        "displayName": { "type": ["string", "null"] },
+        "photoURL": { "type": ["string", "null"] },
+        "currentCoupleId": { "type": "string" },
+        "workspaceIds": { "type": "array", "items": { "type": "string" } },
         "balance": { "type": "number" },
-        "role": { "type": "string", "enum": ["partner1", "partner2"] }
+        "role": { "type": "string", "enum": ["partner1", "partner2"] },
+        "themeColor": { "type": "string" },
+        "onboardingCompleted": { "type": "boolean" },
+        "onboardingAnswers": { "type": "object" },
+        "onboardingPlan": { "type": "object" }
       },
-      "required": ["uid", "email"]
+      "required": ["uid"]
     },
     "Couple": {
       "title": "Couple",
-      "description": "Shared entity connecting two users",
+      "description": "Shared or personal financial workspace connecting up to two members",
       "type": "object",
       "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["Personal", "Business"] },
         "partner1": { "type": "string" },
-        "partner2": { "type": "string" },
+        "partner2": { "type": ["string", "null"] },
+        "partner2Name": { "type": ["string", "null"] },
         "inviteCode": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["partner1", "createdAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Secure workspace invitation link token and 4-digit code",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "coupleId": { "type": "string" },
+        "coupleName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "token": { "type": "string" },
+        "code": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDENTE", "ACEITO", "EXPIRADO", "CANCELADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "acceptedByUid": { "type": "string" },
+        "acceptedByName": { "type": "string" },
+        "acceptedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["coupleId", "ownerUid", "token", "code", "status", "createdAt", "expiresAt"]
     },
     "Transaction": {
       "title": "Transaction",
@@ -33,13 +63,66 @@
       "properties": {
         "userId": { "type": "string" },
         "coupleId": { "type": "string" },
-        "type": { "type": "string", "enum": ["income", "expense"] },
+        "type": { "type": "string", "enum": ["income", "expense", "investment", "transfer"] },
         "category": { "type": "string" },
         "amount": { "type": "number" },
         "description": { "type": "string" },
-        "date": { "type": "string", "format": "date-time" }
+        "date": { "type": "string" },
+        "status": { "type": "string", "enum": ["paid", "pending", "scheduled", "cancelled"] },
+        "accountId": { "type": "string" },
+        "creditCardId": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "source": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "notes": { "type": "string" }
       },
       "required": ["userId", "coupleId", "type", "amount", "date"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Bank, digital wallet, or cash account",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["bank", "wallet", "digital", "cash", "other"] },
+        "balance": { "type": "number" },
+        "initialBalance": { "type": "number" },
+        "institution": { "type": "string" },
+        "includeInTotal": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "type", "balance"]
+    },
+    "CreditCard": {
+      "title": "CreditCard",
+      "description": "Credit card with limit, balance, closing and due days",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "institution": { "type": "string" },
+        "limit": { "type": "number" },
+        "balance": { "type": "number" },
+        "closingDay": { "type": "number" },
+        "dueDate": { "type": "number" },
+        "accountId": { "type": "string" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["name", "limit", "closingDay", "dueDate"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Client contract and payment history",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "service": { "type": "string" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "payments": { "type": "array" }
+      },
+      "required": ["name", "totalAmount", "status"]
     },
     "Debt": {
       "title": "Debt",
@@ -51,9 +134,9 @@
         "title": { "type": "string" },
         "totalAmount": { "type": "number" },
         "remainingAmount": { "type": "number" },
-        "installments": { "type": "number" },
-        "interest": { "type": "number" },
-        "status": { "type": "string", "enum": ["active", "paid"] },
+        "totalInstallments": { "type": "number" },
+        "paidInstallments": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "paid", "delayed"] },
         "monthlyPayment": { "type": "number" }
       },
       "required": ["coupleId", "title", "totalAmount", "remainingAmount", "status"]
@@ -65,16 +148,103 @@
       "properties": {
         "coupleId": { "type": "string" },
         "title": { "type": "string" },
+        "category": { "type": "string" },
         "targetAmount": { "type": "number" },
         "currentAmount": { "type": "number" },
-        "deadline": { "type": "string", "format": "date-time" },
+        "deadline": { "type": "string" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
         "status": { "type": "string", "enum": ["in_progress", "completed"] }
       },
       "required": ["coupleId", "title", "targetAmount", "currentAmount", "status"]
     },
+    "Investment": {
+      "title": "Investment",
+      "description": "Investment position",
+      "type": "object",
+      "properties": {
+        "asset": { "type": "string" },
+        "category": { "type": "string" },
+        "investedAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "date": { "type": "string" }
+      },
+      "required": ["asset", "category", "investedAmount", "currentAmount"]
+    },
+    "TrafficCampaign": {
+      "title": "TrafficCampaign",
+      "description": "Paid traffic campaign tracking investment, return, and ROAS",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "investment": { "type": "number" },
+        "returnAmount": { "type": "number" },
+        "roas": { "type": "number" },
+        "date": { "type": "string" }
+      },
+      "required": ["name", "investment", "returnAmount", "date"]
+    },
+    "FinancialCommitment": {
+      "title": "FinancialCommitment",
+      "description": "Scheduled financial commitment or reminder",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["income", "expense", "investment"] },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "completed"] }
+      },
+      "required": ["title", "amount", "type", "dueDate", "status"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Spending limit per category and period",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string" },
+        "limitAmount": { "type": "number" },
+        "period": { "type": "string", "enum": ["weekly", "monthly", "yearly"] },
+        "alertThreshold": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "notes": { "type": "string" }
+      },
+      "required": ["category", "limitAmount", "period", "isActive"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Custom or default transaction category",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["income", "expense", "investment"] },
+        "color": { "type": "string" },
+        "icon": { "type": "string" },
+        "isDefault": { "type": "boolean" }
+      },
+      "required": ["name", "type"]
+    },
+    "RecurringTransaction": {
+      "title": "RecurringTransaction",
+      "description": "Recurring income, bill, or subscription template",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["weekly", "monthly", "yearly"] },
+        "dayOfMonth": { "type": "number" },
+        "nextDueDate": { "type": "string" },
+        "accountId": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "autoCreate": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["title", "type", "category", "amount", "frequency", "nextDueDate", "isActive"]
+    },
     "Log": {
       "title": "Log",
-      "description": "Action history",
+      "description": "Immutable workspace audit log entry",
       "type": "object",
       "properties": {
         "coupleId": { "type": "string" },
@@ -87,29 +257,21 @@
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": "User",
-      "description": "Stores user profiles"
-    },
-    "/couples/{coupleId}": {
-      "schema": "Couple",
-      "description": "Stores shared couple data"
-    },
-    "/couples/{coupleId}/transactions/{transactionId}": {
-      "schema": "Transaction",
-      "description": "Stores couple transactions"
-    },
-    "/couples/{coupleId}/debts/{debtId}": {
-      "schema": "Debt",
-      "description": "Stores couple debts"
-    },
-    "/couples/{coupleId}/goals/{goalId}": {
-      "schema": "Goal",
-      "description": "Stores couple goals"
-    },
-    "/couples/{coupleId}/logs/{logId}": {
-      "schema": "Log",
-      "description": "Stores couple activity logs"
-    }
+    "/users/{userId}": { "schema": "User", "description": "User profiles and onboarding data" },
+    "/invites/{inviteId}": { "schema": "Invite", "description": "Workspace invitations" },
+    "/couples/{coupleId}": { "schema": "Couple", "description": "Shared or personal workspaces" },
+    "/couples/{coupleId}/transactions/{transactionId}": { "schema": "Transaction", "description": "Workspace transactions" },
+    "/couples/{coupleId}/accounts/{accountId}": { "schema": "FinancialAccount", "description": "Workspace accounts" },
+    "/couples/{coupleId}/creditCards/{cardId}": { "schema": "CreditCard", "description": "Workspace credit cards" },
+    "/couples/{coupleId}/clients/{clientId}": { "schema": "Client", "description": "Workspace clients" },
+    "/couples/{coupleId}/debts/{debtId}": { "schema": "Debt", "description": "Workspace debts" },
+    "/couples/{coupleId}/goals/{goalId}": { "schema": "Goal", "description": "Workspace goals" },
+    "/couples/{coupleId}/investments/{investmentId}": { "schema": "Investment", "description": "Workspace investments" },
+    "/couples/{coupleId}/traffic/{trafficId}": { "schema": "TrafficCampaign", "description": "Paid traffic campaigns" },
+    "/couples/{coupleId}/commitments/{commitmentId}": { "schema": "FinancialCommitment", "description": "Financial commitments" },
+    "/couples/{coupleId}/budgets/{budgetId}": { "schema": "Budget", "description": "Category spending budgets" },
+    "/couples/{coupleId}/categories/{categoryId}": { "schema": "Category", "description": "Workspace categories" },
+    "/couples/{coupleId}/recurringTransactions/{recurringId}": { "schema": "RecurringTransaction", "description": "Recurring bills and subscriptions" },
+    "/couples/{coupleId}/logs/{logId}": { "schema": "Log", "description": "Immutable workspace activity logs" }
   }
 }

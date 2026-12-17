@@ -1,10 +1,47 @@
-import React, { useState, useMemo } from 'react';
-import { useFinance, Transaction } from '../hooks/useFinance';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  BarChart3,
+  CircleAlert,
+  Clock,
+  History,
+  PieChart,
+  Plus,
+  Search,
+  Sparkles,
+  Target,
+  TrendingUp,
+  TriangleAlert,
+  Wallet,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useAuth } from '../hooks/useAuth';
-import { formatCurrency, cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
+import { useFinance } from '../hooks/useFinance';
+import { PRIMARY_FOCUS_LABELS } from '../constants/financeDefaults';
+import {
+  cn,
+  formatCurrency,
+  formatCurrencyCompact,
+  formatDate,
+  getTodayIsoDate,
+  parseLocalDate,
+} from '../lib/utils';
+import type { FinancialAlert, TabType } from '../types/finance';
 
 // Subcomponents
+import Sidebar from './dashboard/Sidebar';
+import TransactionsLedger from './dashboard/TransactionsLedger';
+import SettingsView from './dashboard/SettingsView';
 import FinancialCalendar from './FinancialCalendar';
 import AccountsAndCards from './AccountsAndCards';
 import ClientsManager from './ClientsManager';
@@ -13,803 +50,820 @@ import TrafficManager from './TrafficManager';
 import ReportsManager from './ReportsManager';
 import DebtManagement from './DebtManagement';
 import GoalTracker from './GoalTracker';
-import QuickActionModal from './QuickActionModal';
+import BudgetsManager from './BudgetsManager';
+import RecurringManager from './RecurringManager';
+import QuickActionModal, { type QuickActionType } from './QuickActionModal';
 import GlobalSearchModal from './GlobalSearchModal';
-import TeamManagement from './TeamManagement';
 import MobileBottomNav from './MobileBottomNav';
+import Onboarding from './Onboarding';
+import {
+  Badge,
+  Button,
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  DashboardSkeleton,
+  EmptyState,
+} from './ui';
 
-// Icons
-import { 
-  LayoutDashboard, 
-  ArrowLeftRight, 
-  Target, 
-  CalendarDays, 
-  TrendingUp, 
-  Zap, 
-  Users, 
-  CreditCard, 
-  BarChart3, 
-  History, 
-  Settings, 
-  Plus, 
-  Search, 
-  Bell, 
-  ArrowUpRight, 
-  ArrowDownRight, 
-  Wallet, 
-  Clock, 
-  LogOut, 
-  ChevronDown, 
-  Download, 
-  X, 
-  CircleAlert,
-  Landmark,
-  Briefcase,
-  AlertTriangle,
-  User as UserIcon,
-  CheckCircle2,
-  SlidersHorizontal
-} from 'lucide-react';
+export type { TabType };
 
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  LineChart, 
-  Line 
-} from 'recharts';
-
-export type TabType = 
-  | 'home' 
-  | 'transactions' 
-  | 'goals' 
-  | 'calendar' 
-  | 'investments' 
-  | 'traffic' 
-  | 'clients' 
-  | 'debts' 
-  | 'reports' 
-  | 'history' 
-  | 'settings';
+const TAB_TITLES: Record<TabType, string> = {
+  home: 'Visão Geral',
+  transactions: 'Movimentações',
+  budgets: 'Orçamentos',
+  recurring: 'Recorrências',
+  goals: 'Objetivos',
+  calendar: 'Calendário',
+  investments: 'Investimentos',
+  traffic: 'Tráfego Pago',
+  clients: 'Clientes',
+  debts: 'Dívidas',
+  reports: 'Relatórios',
+  history: 'Histórico',
+  settings: 'Configurações',
+};
 
 export default function Dashboard() {
-  const { profile, logout, switchWorkspace, updateProfile } = useAuth();
+  const { profile } = useAuth();
   const finance = useFinance();
 
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [showQuickModal, setShowQuickModal] = useState(false);
-  const [quickActionDefault, setQuickActionDefault] = useState<'income' | 'expense' | 'investment' | 'debt' | 'client' | 'goal' | 'commitment' | null>(null);
+  const [quickActionDefault, setQuickActionDefault] = useState<QuickActionType | null>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
-  const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
+  const [showRetakeQuiz, setShowRetakeQuiz] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<'week' | 'month' | 'quarter' | 'year'>('month');
 
-  // Transaction Ledger Filters
-  const [searchTerm, setSearchTerm] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'income' | 'expense' | 'investment' | 'transfer'>('ALL');
+  // Register Ctrl/Cmd + K global search shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowSearchModal((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
-  // Intelligent Alerts (Memoized)
-  const intelligentAlerts = useMemo(() => {
-    const alerts = [];
+  const openQuickAction = (action: QuickActionType = 'expense') => {
+    setQuickActionDefault(action);
+    setShowQuickModal(true);
+  };
 
-    // Overdue or pending client payments
-    const pendingClients = finance.clients.filter(c => c.status === 'ATRASADO' || c.status === 'A RECEBER');
-    if (pendingClients.length > 0) {
+  // Intelligent Alerts
+  const intelligentAlerts = useMemo<FinancialAlert[]>(() => {
+    const alerts: FinancialAlert[] = [];
+
+    const exceededBudgets = finance.budgetUsage.filter((u) => u.status === 'exceeded');
+    if (exceededBudgets.length > 0) {
       alerts.push({
-        id: 'clients-alert',
-        title: 'Recebimentos Pendentes',
-        desc: `Você possui ${pendingClients.length} cliente(s) com cobranças a receber (${formatCurrency(finance.stats.totalReceivables)}).`,
-        type: 'warning'
+        id: 'budgets-exceeded',
+        title: `Orçamento ultrapassado (${exceededBudgets[0].budget.category})`,
+        desc:
+          exceededBudgets.length === 1
+            ? `Você já atingiu ${exceededBudgets[0].percentage}% do limite de ${formatCurrency(exceededBudgets[0].budget.limitAmount)}.`
+            : `${exceededBudgets.length} categorias ultrapassaram o limite definido neste período.`,
+        severity: 'danger',
+        actionTab: 'budgets',
+        actionLabel: 'Revisar',
       });
+    } else {
+      const warningBudgets = finance.budgetUsage.filter((u) => u.status === 'warning');
+      if (warningBudgets.length > 0) {
+        alerts.push({
+          id: 'budgets-warning',
+          title: `Atenção ao limite de ${warningBudgets[0].budget.category}`,
+          desc: `Já foram usados ${warningBudgets[0].percentage}% do teto (${formatCurrency(warningBudgets[0].spent)} de ${formatCurrency(warningBudgets[0].budget.limitAmount)}).`,
+          severity: 'warning',
+          actionTab: 'budgets',
+          actionLabel: 'Ver orçamentos',
+        });
+      }
     }
 
-    // Debts near due date or delayed
-    const delayedDebts = finance.debts.filter(d => d.status === 'delayed');
+    const delayedDebts = finance.debts.filter((d) => d.status === 'delayed');
     if (delayedDebts.length > 0) {
       alerts.push({
         id: 'debts-alert',
-        title: 'Dívidas em Atraso',
-        desc: `Você possui ${delayedDebts.length} dívida(s) marcadas como atrasadas.`,
-        type: 'danger'
+        title: 'Dívidas em atraso',
+        desc: `Você possui ${delayedDebts.length} dívida(s) marcada(s) como atrasada(s).`,
+        severity: 'danger',
+        actionTab: 'debts',
+        actionLabel: 'Abrir dívidas',
       });
     }
 
-    // Goals progress high
-    const closeGoals = finance.goals.filter(g => {
+    const pendingClients = finance.clients.filter(
+      (c) =>
+        c.status === 'ATRASADO' ||
+        c.status === 'A RECEBER' ||
+        c.status === 'AGUARDANDO' ||
+        c.status === 'PAGAMENTO PARCIAL'
+    );
+    if (pendingClients.length > 0 && finance.stats.totalReceivables > 0) {
+      const overdueCount = pendingClients.filter((c) => c.status === 'ATRASADO').length;
+      alerts.push({
+        id: 'clients-alert',
+        title: overdueCount > 0 ? 'Cobranças de clientes em atraso' : 'Recebimentos pendentes',
+        desc: `${pendingClients.length} cliente(s) com saldo em aberto somando ${formatCurrency(finance.stats.totalReceivables)}.`,
+        severity: overdueCount > 0 ? 'danger' : 'warning',
+        actionTab: 'clients',
+        actionLabel: 'Ver clientes',
+      });
+    }
+
+    if (finance.stats.previousMonthExpense >= 200 && finance.stats.expenseDeltaPercent >= 20) {
+      alerts.push({
+        id: 'expense-spike',
+        title: `Saídas ${finance.stats.expenseDeltaPercent}% acima do mês passado`,
+        desc: `Este mês soma ${formatCurrency(finance.stats.totalExpenseMonth)} contra ${formatCurrency(finance.stats.previousMonthExpense)} no mês anterior.`,
+        severity: 'warning',
+        actionTab: 'reports',
+        actionLabel: 'Analisar',
+      });
+    }
+
+    const closeGoals = finance.goals.filter((g) => {
+      if (g.targetAmount <= 0) return false;
       const p = (g.currentAmount / g.targetAmount) * 100;
       return p >= 70 && p < 100;
     });
     if (closeGoals.length > 0) {
+      const pct = Math.round((closeGoals[0].currentAmount / closeGoals[0].targetAmount) * 100);
       alerts.push({
         id: 'goals-alert',
-        title: 'Meta Próxima do Alvo!',
-        desc: `O objetivo "${closeGoals[0].title}" está a mais de 70% concluído.`,
-        type: 'info'
+        title: 'Meta próxima da conclusão',
+        desc: `"${closeGoals[0].title}" já está em ${pct}% do objetivo.`,
+        severity: 'info',
+        actionTab: 'goals',
+        actionLabel: 'Ver metas',
       });
     }
 
-    return alerts;
-  }, [finance.clients, finance.debts, finance.goals, finance.stats]);
+    return alerts.slice(0, 3);
+  }, [finance.budgetUsage, finance.clients, finance.debts, finance.goals, finance.stats]);
 
-  // Next Commitments (Sorted chronologically by date)
+  // Next Commitments (sorted chronologically, including partial client balances & active recurring)
   const nextCommitments = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const items: Array<{ id: string; title: string; date: string; amount: number; type: 'income' | 'expense' | 'debt' }> = [];
+    const todayStr = getTodayIsoDate();
+    const items: Array<{
+      id: string;
+      title: string;
+      date: string;
+      amount: number;
+      type: 'income' | 'expense';
+      tag: string;
+    }> = [];
 
     finance.debts
-      .filter(d => d.status === 'active' && d.dueDate)
-      .forEach(d => {
+      .filter((d) => (d.status === 'active' || d.status === 'delayed') && d.dueDate)
+      .forEach((d) => {
         items.push({
-          id: d.id,
-          title: `Dívida: ${d.title}`,
+          id: `debt-${d.id}`,
+          title: d.title,
           date: d.dueDate || todayStr,
           amount: d.monthlyPayment,
-          type: 'expense'
+          type: 'expense',
+          tag: 'Dívida',
         });
       });
 
     finance.clients
-      .filter(c => (c.status === 'A RECEBER' || c.status === 'PENDENTE') && c.paymentDate)
-      .forEach(c => {
+      .filter(
+        (c) =>
+          (c.status === 'A RECEBER' ||
+            c.status === 'PENDENTE' ||
+            c.status === 'AGUARDANDO' ||
+            c.status === 'PAGAMENTO PARCIAL' ||
+            c.status === 'ATRASADO') &&
+          c.paymentDate
+      )
+      .forEach((c) => {
+        const remaining = c.remainingAmount ?? c.totalAmount ?? c.amount ?? 0;
+        if (remaining > 0) {
+          items.push({
+            id: `client-${c.id}`,
+            title: c.name,
+            date: c.paymentDate,
+            amount: remaining,
+            type: 'income',
+            tag: 'Cliente',
+          });
+        }
+      });
+
+    finance.recurringTransactions
+      .filter((r) => r.isActive && r.nextDueDate)
+      .forEach((r) => {
         items.push({
-          id: c.id,
-          title: `Cliente: ${c.name}`,
-          date: c.paymentDate,
-          amount: c.amount,
-          type: 'income'
+          id: `rec-${r.id}`,
+          title: r.title,
+          date: r.nextDueDate,
+          amount: r.amount,
+          type: r.type,
+          tag: 'Recorrente',
         });
       });
 
     finance.commitments
-      .filter(c => c.status === 'pending')
-      .forEach(c => {
+      .filter((c) => c.status === 'pending')
+      .forEach((c) => {
         items.push({
-          id: c.id,
+          id: `comm-${c.id}`,
           title: c.title,
           date: c.dueDate,
           amount: c.amount,
-          type: c.type === 'income' ? 'income' : 'expense'
+          type: c.type === 'income' ? 'income' : 'expense',
+          tag: 'Agenda',
         });
       });
 
     return items
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+      .sort((a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime())
       .slice(0, 5);
-  }, [finance.debts, finance.clients, finance.commitments]);
+  }, [finance.debts, finance.clients, finance.commitments, finance.recurringTransactions]);
 
-  // Filtered Transactions List for Ledger
-  const filteredTransactions = useMemo(() => {
-    return finance.transactions.filter(t => {
-      const matchesSearch = t.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                            t.category.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchesCategory = categoryFilter === 'ALL' || t.category === categoryFilter;
-      const matchesType = typeFilter === 'ALL' || t.type === typeFilter;
-      return matchesSearch && matchesCategory && matchesType;
-    });
-  }, [finance.transactions, searchTerm, categoryFilter, typeFilter]);
-
-  // Chart Data Evolution based on period
+  // Evolution Chart Data
   const evolutionChartData = useMemo(() => {
-    const pastDays = chartPeriod === 'week' ? 7 : chartPeriod === 'month' ? 30 : chartPeriod === 'quarter' ? 90 : 365;
+    const pastDays =
+      chartPeriod === 'week' ? 7 : chartPeriod === 'month' ? 30 : chartPeriod === 'quarter' ? 90 : 365;
     const now = new Date();
-    
-    // Group transactions by date
-    const mapByDate: Record<string, { date: string; income: number; expense: number; investment: number }> = {};
+    now.setHours(23, 59, 59, 999);
 
+    if (chartPeriod === 'year') {
+      const months: Array<{ key: string; date: string; income: number; expense: number }> = [];
+      const map: Record<string, { key: string; date: string; income: number; expense: number }> = {};
+      for (let i = 11; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const key = `${d.getFullYear()}-${d.getMonth()}`;
+        const label = d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+        const entry = { key, date: label, income: 0, expense: 0 };
+        months.push(entry);
+        map[key] = entry;
+      }
+      finance.transactions.forEach((t) => {
+        if (t.status === 'cancelled') return;
+        const td = parseLocalDate(t.date);
+        const key = `${td.getFullYear()}-${td.getMonth()}`;
+        if (map[key]) {
+          if (t.type === 'income') map[key].income += t.amount;
+          if (t.type === 'expense') map[key].expense += t.amount;
+        }
+      });
+      return months;
+    }
+
+    const mapByDate: Record<string, { date: string; income: number; expense: number }> = {};
     for (let i = pastDays - 1; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const dateKey = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-      mapByDate[dateKey] = { date: dateKey, income: 0, expense: 0, investment: 0 };
+      const isoKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      const label = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+      mapByDate[isoKey] = { date: label, income: 0, expense: 0 };
     }
 
-    finance.transactions.forEach(t => {
-      const td = new Date(t.date);
-      const diffDays = Math.floor((now.getTime() - td.getTime()) / (1000 * 3600 * 24));
-      if (diffDays >= 0 && diffDays < pastDays) {
-        const dateKey = td.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-        if (mapByDate[dateKey]) {
-          if (t.type === 'income') mapByDate[dateKey].income += t.amount;
-          if (t.type === 'expense') mapByDate[dateKey].expense += t.amount;
-          if (t.type === 'investment') mapByDate[dateKey].investment += t.amount;
-        }
+    finance.transactions.forEach((t) => {
+      if (t.status === 'cancelled') return;
+      const td = parseLocalDate(t.date);
+      const isoKey = `${td.getFullYear()}-${td.getMonth()}-${td.getDate()}`;
+      if (mapByDate[isoKey]) {
+        if (t.type === 'income') mapByDate[isoKey].income += t.amount;
+        if (t.type === 'expense') mapByDate[isoKey].expense += t.amount;
       }
     });
 
-    const list = Object.values(mapByDate);
-    // If list is too long, downsample for performance
-    if (list.length > 30) {
-      return list.filter((_, idx) => idx % Math.ceil(list.length / 30) === 0);
-    }
-    return list;
+    return Object.values(mapByDate);
   }, [finance.transactions, chartPeriod]);
 
-  // Export CSV
-  const exportToCSV = () => {
-    const headers = ['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor (R$)'];
-    const rows = filteredTransactions.map(t => [
-      new Date(t.date).toLocaleDateString('pt-BR'),
-      t.description,
-      t.category,
-      t.type,
-      t.amount.toString()
-    ]);
-    const csvContent = [headers, ...rows].map(e => e.join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `financeiro_extrato_${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const navItems = [
-    { id: 'home', label: 'INÍCIO', icon: LayoutDashboard },
-    { id: 'transactions', label: 'MOVIMENTAÇÕES', icon: ArrowLeftRight },
-    { id: 'goals', label: 'OBJETIVOS', icon: Target },
-    { id: 'calendar', label: 'CALENDÁRIO', icon: CalendarDays },
-    { id: 'investments', label: 'INVESTIMENTOS', icon: TrendingUp },
-    { id: 'traffic', label: 'TRÁFEGO', icon: Zap },
-    { id: 'clients', label: 'CLIENTES', icon: Users },
-    { id: 'debts', label: 'DÍVIDAS', icon: CircleAlert },
-    { id: 'reports', label: 'RELATÓRIOS', icon: BarChart3 },
-    { id: 'history', label: 'HISTÓRICO', icon: History },
-    { id: 'settings', label: 'CONFIGURAÇÕES', icon: Settings },
-  ];
-
-  if (finance.loading) {
+  if (showRetakeQuiz) {
     return (
-      <div className="min-h-screen bg-[#050505] flex items-center justify-center">
-        <motion.div 
-          animate={{ rotate: 360 }}
-          transition={{ repeat: Infinity, duration: 1, ease: "linear" }}
-          className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full"
-        />
-      </div>
+      <Onboarding
+        mode="retake"
+        existingCoupleId={profile?.currentCoupleId}
+        onCancelRetake={() => setShowRetakeQuiz(false)}
+      />
     );
   }
 
+  if (finance.loading) {
+    return <DashboardSkeleton />;
+  }
+
+  const firstName = (profile?.displayName || '').split(' ')[0] || 'por aqui';
+  const focusLabel = profile?.onboardingAnswers?.primaryFocus
+    ? PRIMARY_FOCUS_LABELS[profile.onboardingAnswers.primaryFocus]
+    : null;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+
   return (
-    <div className="min-h-screen bg-[#050505] text-zinc-100 flex transition-colors duration-300">
-      {/* Desktop Sidebar Navigation */}
-      <aside className="hidden lg:flex w-[260px] border-r border-zinc-800/80 bg-zinc-950/90 flex-col flex-shrink-0 sticky top-0 h-screen z-30">
-        <div className="p-4 border-b border-zinc-800/80 relative">
-          <div className="px-3 mb-2 flex items-center gap-2">
-            <div className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-[0.2em]">Gestor Financeiro</span>
-          </div>
+    <div className="flex min-h-screen bg-[#060709] text-zinc-100">
+      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
 
-          <button 
-            onClick={() => setShowWorkspaceMenu(!showWorkspaceMenu)}
-            className="w-full flex items-center justify-between p-3 rounded-2xl bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 transition-all group"
-          >
-            <div className="flex items-center gap-3 overflow-hidden">
-              <div className="w-8 h-8 bg-zinc-800 rounded-xl flex items-center justify-center text-emerald-400 font-bold border border-zinc-700 flex-shrink-0">
-                <Briefcase className="w-4 h-4" />
+      <main className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+        {/* Sticky Top Header */}
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#060709]/80 px-4 backdrop-blur-xl lg:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 lg:hidden">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand font-display text-xs font-extrabold">
+                A
               </div>
-              <div className="text-left overflow-hidden">
-                <span className="block font-bold text-xs text-white truncate">
-                  {finance.coupleData?.name || 'Espaço Principal'}
-                </span>
-                <span className="block text-[9px] text-emerald-400 font-bold uppercase tracking-widest leading-none mt-0.5">
-                  Ativo
-                </span>
-              </div>
+              <span className="truncate font-display text-sm font-bold text-white">
+                {TAB_TITLES[activeTab]}
+              </span>
             </div>
-            <ChevronDown className={cn("w-4 h-4 text-zinc-400 transition-transform flex-shrink-0", showWorkspaceMenu && "rotate-180")} />
-          </button>
 
-          {/* Workspace Switch Dropdown */}
-          <AnimatePresence>
-            {showWorkspaceMenu && (
-              <motion.div 
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="absolute top-[calc(100%+8px)] left-4 right-4 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-50 p-2 space-y-1"
-              >
-                <div className="px-3 py-1.5 text-[9px] font-bold text-zinc-500 uppercase tracking-widest border-b border-zinc-800 mb-1">
-                  Seus Espaços
-                </div>
-                {profile?.workspaceIds?.map(id => (
-                  <button
-                    key={id}
-                    onClick={async () => {
-                      await switchWorkspace(id);
-                      setShowWorkspaceMenu(false);
-                    }}
-                    className={cn(
-                      "w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold transition-all",
-                      profile.currentCoupleId === id ? "bg-emerald-500/10 text-emerald-400" : "text-zinc-400 hover:bg-zinc-900"
-                    )}
-                  >
-                    {id === profile.currentCoupleId && <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
-                    Espaço {id.substring(0, 8).toUpperCase()}
-                  </button>
-                ))}
-                <button 
-                  onClick={async () => updateProfile({ currentCoupleId: undefined })}
-                  className="w-full flex items-center gap-2 p-2 rounded-xl text-xs font-bold text-emerald-400 hover:bg-emerald-500/10 transition-all mt-2 border-t border-zinc-800 pt-2"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Criar Novo Espaço
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-        
-        {/* Navigation Items */}
-        <nav className="flex-1 px-3 space-y-1 mt-3 overflow-y-auto custom-scrollbar">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id as TabType)}
-                className={cn(
-                  "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all border",
-                  isActive 
-                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 shadow-sm" 
-                    : "text-zinc-400 hover:text-white hover:bg-zinc-900/60 border-transparent"
-                )}
-              >
-                <Icon className={cn("w-4 h-4", isActive ? "text-emerald-400" : "text-zinc-500")} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Footer User Info */}
-        <div className="p-4 border-t border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 overflow-hidden">
-            {profile?.photoURL ? (
-              <img src={profile.photoURL} alt="User" className="w-8 h-8 rounded-full border border-zinc-700" />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-300 font-bold text-xs">
-                {profile?.displayName?.charAt(0) || 'U'}
-              </div>
-            )}
-            <div className="overflow-hidden">
-              <p className="text-xs font-bold text-white truncate">{profile?.displayName || 'Usuário'}</p>
-              <p className="text-[9px] text-zinc-500 truncate">{profile?.email}</p>
-            </div>
-          </div>
-          <button onClick={() => logout()} className="p-2 text-zinc-500 hover:text-rose-400 rounded-xl transition-colors">
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Viewport */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
-        {/* Top Header Bar */}
-        <header className="h-16 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between px-4 lg:px-8">
-          {/* Quick Search Trigger */}
-          <button
-            onClick={() => setShowSearchModal(true)}
-            className="flex items-center gap-2 px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800/80 text-zinc-400 hover:text-white rounded-xl border border-zinc-800 text-xs transition-all w-48 sm:w-64"
-          >
-            <Search className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Buscar (Ctrl + K)...</span>
-          </button>
-
-          {/* Top Actions */}
-          <div className="flex items-center gap-3">
-            {/* Global Quick Add Button */}
             <button
-              onClick={() => {
-                setQuickActionDefault('income');
-                setShowQuickModal(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-emerald-400 hover:bg-emerald-300 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all transform active:scale-95"
+              type="button"
+              onClick={() => setShowSearchModal(true)}
+              className="hidden sm:flex w-56 md:w-72 items-center justify-between rounded-xl border border-white/[0.08] bg-[#0d1016] px-3 py-2 text-xs text-zinc-400 transition-colors hover:border-white/15 hover:text-zinc-200"
             >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span className="hidden sm:inline">Nova Ação</span>
+              <span className="flex items-center gap-2">
+                <Search className="h-3.5 w-3.5 text-brand" />
+                Buscar no painel...
+              </span>
+              <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                ⌘K
+              </kbd>
             </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSearchModal(true)}
+              className="flex sm:hidden h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0d1016] text-zinc-300"
+              aria-label="Buscar"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <Button
+              size="sm"
+              onClick={() => openQuickAction('expense')}
+              icon={<Plus className="h-4 w-4 stroke-[2.5]" />}
+              className="h-9 px-3.5 sm:px-4"
+            >
+              <span className="hidden sm:inline">Nova operação</span>
+              <span className="sm:hidden">Novo</span>
+            </Button>
           </div>
         </header>
 
-        {/* Dynamic Body Content */}
-        <div className="flex-1 p-4 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto space-y-8">
-          
-          {/* 1. INÍCIO / DASHBOARD */}
+        {/* Main Viewport */}
+        <div className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 pb-28 lg:p-8 lg:pb-10">
           {activeTab === 'home' && (
-            <div className="space-y-8">
-              {/* Intelligent Alerts Banner */}
+            <div className="space-y-6">
+              {/* Greeting Row */}
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                    {greeting}, {firstName}
+                  </h1>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    {focusLabel ? (
+                      <>
+                        Foco atual: <span className="font-semibold text-zinc-200">{focusLabel}</span>
+                      </>
+                    ) : (
+                      'Acompanhe o pulso financeiro do seu espaço em tempo real.'
+                    )}
+                  </p>
+                </div>
+                {!profile?.onboardingCompleted && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setShowRetakeQuiz(true)}
+                    icon={<Sparkles className="h-3.5 w-3.5 text-[#e5b96f]" />}
+                  >
+                    Personalizar com o quiz
+                  </Button>
+                )}
+              </div>
+
+              {/* Actionable Intelligent Alerts */}
               {intelligentAlerts.length > 0 && (
-                <div className="space-y-2">
-                  {intelligentAlerts.map(alert => (
-                    <div 
-                      key={alert.id}
-                      className="bg-zinc-950 border border-amber-500/30 p-4 rounded-2xl flex items-center justify-between gap-4 shadow-lg"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center flex-shrink-0">
-                          <CircleAlert className="w-4 h-4" />
+                <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+                  {intelligentAlerts.map((alert) => {
+                    const styles =
+                      alert.severity === 'danger'
+                        ? 'border-rose-500/30 bg-rose-500/[0.06] text-rose-300'
+                        : alert.severity === 'warning'
+                          ? 'border-amber-500/30 bg-amber-500/[0.06] text-amber-300'
+                          : 'border-sky-500/30 bg-sky-500/[0.06] text-sky-300';
+                    const Icon =
+                      alert.severity === 'danger'
+                        ? TriangleAlert
+                        : alert.severity === 'warning'
+                          ? CircleAlert
+                          : Target;
+                    return (
+                      <div
+                        key={alert.id}
+                        className={cn(
+                          'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3',
+                          styles
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Icon className="h-4 w-4 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-white">{alert.title}</p>
+                            <p className="truncate text-[11px] text-zinc-300/80">{alert.desc}</p>
+                          </div>
                         </div>
-                        <div>
-                          <h4 className="font-bold text-xs text-white">{alert.title}</h4>
-                          <p className="text-[11px] text-zinc-400">{alert.desc}</p>
-                        </div>
+                        {alert.actionTab && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(alert.actionTab!)}
+                            className="flex-shrink-0 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-black/40"
+                          >
+                            {alert.actionLabel || 'Abrir'}
+                          </button>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Central Command KPI Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-                {/* Saldo Atual */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
+              {/* Primary 4 KPI Cards */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Card interactive className="relative overflow-hidden">
                   <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Saldo Atual</span>
-                    <Wallet className="w-4 h-4 text-emerald-400" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Saldo Consolidado
+                    </span>
+                    <Wallet className="h-4 w-4 text-brand" />
                   </div>
-                  <p className="text-xl font-black text-white">{formatCurrency(finance.stats.balance)}</p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Disponível consolidado</p>
-                </div>
-
-                {/* Entradas Mês */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Entradas Mês</span>
-                    <ArrowUpRight className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <p className="text-xl font-black text-emerald-400">+{formatCurrency(finance.stats.totalIncomeMonth)}</p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Receita no período</p>
-                </div>
-
-                {/* Saídas Mês */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Saídas Mês</span>
-                    <ArrowDownRight className="w-4 h-4 text-rose-400" />
-                  </div>
-                  <p className="text-xl font-black text-rose-400">-{formatCurrency(finance.stats.totalExpenseMonth)}</p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Despesas do mês</p>
-                </div>
-
-                {/* Investimentos */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Investimentos</span>
-                    <TrendingUp className="w-4 h-4 text-cyan-400" />
-                  </div>
-                  <p className="text-xl font-black text-cyan-400">{formatCurrency(finance.stats.totalInvestmentsPortfolio)}</p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Patrimônio investido</p>
-                </div>
-
-                {/* Resultado do Mês */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Resultado Mês</span>
-                    <BarChart3 className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <p className={cn("text-xl font-black", finance.stats.monthResult >= 0 ? "text-emerald-400" : "text-rose-400")}>
-                    {finance.stats.monthResult >= 0 ? '+' : ''}{formatCurrency(finance.stats.monthResult)}
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-white">
+                    {formatCurrency(finance.stats.balance)}
                   </p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Lucro / Superávit</p>
-                </div>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Lançamentos efetivados
+                  </p>
+                </Card>
 
-                {/* A Receber */}
-                <div className="bg-zinc-950 border border-zinc-800 p-5 rounded-2xl space-y-1 hover:border-zinc-700 transition-all">
+                <Card interactive>
                   <div className="flex items-center justify-between text-zinc-400">
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Valores a Receber</span>
-                    <Clock className="w-4 h-4 text-amber-400" />
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Entradas no Mês
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 text-emerald-400" />
                   </div>
-                  <p className="text-xl font-black text-amber-400">{formatCurrency(finance.stats.totalReceivables)}</p>
-                  <p className="text-[9px] text-zinc-500 font-bold">Clientes a receber</p>
-                </div>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-emerald-400">
+                    +{formatCurrency(finance.stats.totalIncomeMonth)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500">Receitas do mês atual</p>
+                </Card>
+
+                <Card interactive>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Saídas no Mês
+                    </span>
+                    <ArrowDownRight className="h-4 w-4 text-rose-400" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-rose-400">
+                    -{formatCurrency(finance.stats.totalExpenseMonth)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    {finance.stats.previousMonthExpense > 0
+                      ? `${finance.stats.expenseDeltaPercent > 0 ? '+' : ''}${finance.stats.expenseDeltaPercent}% vs. mês anterior`
+                      : 'Despesas do mês atual'}
+                  </p>
+                </Card>
+
+                <Card interactive>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Resultado do Mês
+                    </span>
+                    <BarChart3 className="h-4 w-4 text-brand" />
+                  </div>
+                  <p
+                    className={cn(
+                      'mt-2 font-mono text-2xl font-bold tabular-nums',
+                      finance.stats.monthResult >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    )}
+                  >
+                    {finance.stats.monthResult >= 0 ? '+' : ''}
+                    {formatCurrency(finance.stats.monthResult)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    {finance.stats.monthResult >= 0 ? 'Superávit no período' : 'Déficit no período'}
+                  </p>
+                </Card>
               </div>
 
-              {/* Financial Evolution Chart & Next Commitments Row */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Evolution Chart */}
-                <div className="lg:col-span-2 bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-4 shadow-xl">
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
-                    <div className="flex items-center gap-2">
-                      <TrendingUp className="w-5 h-5 text-emerald-400" />
-                      <h3 className="text-base font-bold text-white">Evolução Financeira</h3>
+              {/* Secondary Strip: Investimentos / A Receber / Dívidas */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('investments')}
+                  className="surface-card-interactive flex items-center justify-between rounded-2xl px-4 py-3 text-left"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Patrimônio Investido
+                    </span>
+                    <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-sky-400">
+                      {formatCurrency(finance.stats.totalInvestmentsPortfolio)}
+                    </p>
+                  </div>
+                  <TrendingUp className="h-4 w-4 text-sky-400/70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('clients')}
+                  className="surface-card-interactive flex items-center justify-between rounded-2xl px-4 py-3 text-left"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      A Receber de Clientes
+                    </span>
+                    <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-[#f0ce91]">
+                      {formatCurrency(finance.stats.totalReceivables)}
+                    </p>
+                  </div>
+                  <Clock className="h-4 w-4 text-[#e5b96f]/70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('debts')}
+                  className="surface-card-interactive flex items-center justify-between rounded-2xl px-4 py-3 text-left"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Dívidas em Aberto
+                    </span>
+                    <p className="mt-0.5 font-mono text-base font-bold tabular-nums text-rose-300">
+                      {formatCurrency(finance.stats.totalActiveDebt)}
+                    </p>
+                  </div>
+                  <CircleAlert className="h-4 w-4 text-rose-400/70" />
+                </button>
+              </div>
+
+              {/* Chart + Upcoming Commitments */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <Card padding="lg" className="lg:col-span-2">
+                  <CardHeader>
+                    <div>
+                      <CardTitle>Fluxo Financeiro</CardTitle>
+                      <CardDescription>Comparativo de entradas e saídas</CardDescription>
                     </div>
-                    <div className="flex gap-1 bg-zinc-900 p-1 border border-zinc-800 rounded-xl">
-                      {(['week', 'month', 'quarter', 'year'] as const).map(p => (
+                    <div className="flex gap-1 rounded-xl border border-white/[0.08] bg-[#0e1117] p-1">
+                      {(['week', 'month', 'quarter', 'year'] as const).map((p) => (
                         <button
                           key={p}
+                          type="button"
                           onClick={() => setChartPeriod(p)}
                           className={cn(
-                            "px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition-all",
-                            chartPeriod === p ? "bg-emerald-400 text-black" : "text-zinc-400 hover:text-white"
+                            'rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase transition-colors',
+                            chartPeriod === p
+                              ? 'bg-brand text-[#04110c]'
+                              : 'text-zinc-400 hover:text-white'
                           )}
                         >
-                          {p === 'week' ? '7D' : p === 'month' ? '30D' : p === 'quarter' ? '90D' : '1 Ano'}
+                          {p === 'week' ? '7D' : p === 'month' ? '30D' : p === 'quarter' ? '90D' : '12M'}
                         </button>
                       ))}
                     </div>
-                  </div>
+                  </CardHeader>
 
-                  <div className="h-64 w-full pt-2">
+                  <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={evolutionChartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                        <XAxis dataKey="date" stroke="#71717a" fontSize={10} tickLine={false} />
-                        <YAxis stroke="#71717a" fontSize={10} tickLine={false} tickFormatter={(val) => `R$${val}`} />
-                        <Tooltip 
-                          contentStyle={{ backgroundColor: '#09090b', borderColor: '#27272a', borderRadius: '12px', fontSize: '12px' }}
-                          formatter={(val: any) => formatCurrency(val)}
+                      <AreaChart data={evolutionChartData} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="avraxIncome" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#10b981" stopOpacity={0.28} />
+                            <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
+                          </linearGradient>
+                          <linearGradient id="avraxExpense" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#fb7185" stopOpacity={0.22} />
+                            <stop offset="100%" stopColor="#fb7185" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                        <XAxis
+                          dataKey="date"
+                          stroke="#6b7280"
+                          fontSize={10}
+                          tickLine={false}
+                          axisLine={false}
+                          minTickGap={22}
                         />
-                        <Line type="monotone" dataKey="income" stroke="#10b981" strokeWidth={2} dot={false} name="Entradas" />
-                        <Line type="monotone" dataKey="expense" stroke="#f43f5e" strokeWidth={2} dot={false} name="Saídas" />
-                      </LineChart>
+                        <YAxis
+                          stroke="#6b7280"
+                          fontSize={10}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={(val) => formatCurrencyCompact(Number(val))}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#0c0f15',
+                            borderColor: 'rgba(255,255,255,0.12)',
+                            borderRadius: '12px',
+                            fontSize: '12px',
+                            color: '#f4f5f7',
+                          }}
+                          formatter={(val: any) => formatCurrency(Number(val))}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="income"
+                          stroke="#10b981"
+                          strokeWidth={2}
+                          fill="url(#avraxIncome)"
+                          name="Entradas"
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="expense"
+                          stroke="#fb7185"
+                          strokeWidth={2}
+                          fill="url(#avraxExpense)"
+                          name="Saídas"
+                        />
+                      </AreaChart>
                     </ResponsiveContainer>
                   </div>
-                </div>
+                </Card>
 
-                {/* Próximos Compromissos Section */}
-                <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-4 shadow-xl flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-4 mb-4">
-                      <div className="flex items-center gap-2">
-                        <Clock className="w-5 h-5 text-amber-400" />
-                        <h3 className="text-base font-bold text-white">Próximos Compromissos</h3>
-                      </div>
-                    </div>
+                <Card padding="lg" className="flex flex-col">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-[#e5b96f]" />
+                      Próximos Vencimentos
+                    </CardTitle>
+                  </CardHeader>
 
-                    <div className="space-y-3">
-                      {nextCommitments.map(item => (
-                        <div key={item.id} className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-2xl flex items-center justify-between">
-                          <div className="space-y-0.5">
-                            <p className="font-bold text-xs text-white">{item.title}</p>
-                            <p className="text-[10px] text-zinc-500 font-bold">
-                              {new Date(item.date).toLocaleDateString('pt-BR')}
-                            </p>
-                          </div>
-                          <span className={cn("font-bold text-xs", item.type === 'income' ? 'text-emerald-400' : 'text-rose-400')}>
-                            {item.type === 'income' ? '+' : '-'}{formatCurrency(item.amount)}
-                          </span>
+                  <div className="flex-1 space-y-2.5">
+                    {nextCommitments.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0e1117] px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-white">{item.title}</p>
+                          <p className="mt-0.5 text-[10px] text-zinc-400">
+                            {formatDate(item.date)} • {item.tag}
+                          </p>
                         </div>
-                      ))}
-
-                      {nextCommitments.length === 0 && (
-                        <p className="text-xs text-zinc-500 text-center py-8">Nenhum compromisso financeiro pendente.</p>
-                      )}
-                    </div>
+                        <span
+                          className={cn(
+                            'flex-shrink-0 font-mono text-xs font-bold tabular-nums',
+                            item.type === 'income' ? 'text-emerald-400' : 'text-rose-400'
+                          )}
+                        >
+                          {item.type === 'income' ? '+' : '-'}
+                          {formatCurrency(item.amount)}
+                        </span>
+                      </div>
+                    ))}
+                    {nextCommitments.length === 0 && (
+                      <p className="py-12 text-center text-xs text-zinc-500">
+                        Nenhum vencimento pendente.
+                      </p>
+                    )}
                   </div>
-                </div>
+                </Card>
               </div>
 
-              {/* Financial Accounts & Visual Cards View */}
+              {/* Compact Budget Pulse Widget */}
+              {finance.budgetUsage.length > 0 && (
+                <Card padding="lg">
+                  <CardHeader>
+                    <div>
+                      <CardTitle className="flex items-center gap-2">
+                        <PieChart className="h-4 w-4 text-brand" />
+                        Ritmo dos Orçamentos
+                      </CardTitle>
+                      <CardDescription>Top categorias mais próximas do teto</CardDescription>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setActiveTab('budgets')}
+                    >
+                      Gerenciar <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </CardHeader>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {finance.budgetUsage.slice(0, 6).map(({ budget, spent, percentage, status }) => (
+                      <div key={budget.id} className="space-y-1.5 rounded-xl border border-white/[0.06] bg-[#0e1117] p-3.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-semibold text-zinc-100">{budget.category}</span>
+                          <Badge tone={status === 'exceeded' ? 'rose' : status === 'warning' ? 'amber' : 'emerald'}>
+                            {percentage}%
+                          </Badge>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                          <div
+                            className={cn(
+                              'h-full rounded-full transition-all duration-500',
+                              status === 'exceeded'
+                                ? 'bg-rose-400'
+                                : status === 'warning'
+                                  ? 'bg-amber-400'
+                                  : 'bg-emerald-400'
+                            )}
+                            style={{ width: `${Math.min(100, percentage)}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between font-mono text-[10px] tabular-nums text-zinc-400">
+                          <span>{formatCurrency(spent)}</span>
+                          <span>{formatCurrency(budget.limitAmount)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
+
+              {/* Financial Accounts & Visual Cards */}
               <AccountsAndCards />
             </div>
           )}
 
-          {/* 2. MOVIMENTAÇÕES (Ledger) */}
           {activeTab === 'transactions' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-2xl font-black text-white tracking-tight uppercase">Extrato e Movimentações</h2>
-                  <p className="text-xs text-zinc-400">Histórico completo de entradas, saídas e transferências entre contas</p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={exportToCSV}
-                    className="flex items-center gap-2 px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold border border-zinc-800 transition-all"
-                  >
-                    <Download className="w-4 h-4 text-emerald-400" /> Exportar CSV
-                  </button>
-                  <button
-                    onClick={() => {
-                      setQuickActionDefault('income');
-                      setShowQuickModal(true);
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-emerald-400 hover:bg-emerald-300 text-black font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all"
-                  >
-                    <Plus className="w-4 h-4" /> Novo Lançamento
-                  </button>
-                </div>
-              </div>
-
-              {/* Filters */}
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-950 p-4 border border-zinc-800 rounded-2xl">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Filtrar por descrição..."
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div className="flex gap-2">
-                  {(['ALL', 'income', 'expense', 'investment'] as const).map(t => (
-                    <button
-                      key={t}
-                      onClick={() => setTypeFilter(t)}
-                      className={cn(
-                        "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all",
-                        typeFilter === t 
-                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" 
-                          : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:bg-zinc-800"
-                      )}
-                    >
-                      {t === 'ALL' ? 'Todos' : t === 'income' ? 'Entradas' : t === 'expense' ? 'Saídas' : 'Investimentos'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Transactions List */}
-              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl overflow-hidden shadow-xl">
-                <div className="divide-y divide-zinc-900">
-                  {filteredTransactions.map(t => {
-                    const getSourceBadge = () => {
-                      if (t.source === 'CLIENT_PAYMENT') return <span className="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded font-extrabold">CLIENTE</span>;
-                      if (t.source === 'TRAFFIC_EXPENSE') return <span className="text-[9px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded font-extrabold">TRÁFEGO</span>;
-                      if (t.source === 'DEBT_PAYMENT') return <span className="text-[9px] bg-rose-500/10 text-rose-400 border border-rose-500/20 px-1.5 py-0.5 rounded font-extrabold">DÍVIDA</span>;
-                      if (t.source === 'INVESTMENT') return <span className="text-[9px] bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 px-1.5 py-0.5 rounded font-extrabold">INVESTIMENTO</span>;
-                      return null;
-                    };
-
-                    return (
-                      <div key={t.id} className="p-4 flex items-center justify-between hover:bg-zinc-900/40 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <div className={cn(
-                            "w-10 h-10 rounded-xl flex items-center justify-center border flex-shrink-0",
-                            t.type === 'income' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                          )}>
-                            {t.type === 'income' ? <ArrowUpRight className="w-5 h-5" /> : <ArrowDownRight className="w-5 h-5" />}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <p className="font-bold text-sm text-white">{t.description}</p>
-                              {getSourceBadge()}
-                            </div>
-                            <p className="text-[10px] text-zinc-500 font-bold uppercase mt-0.5">
-                              {new Date(t.date).toLocaleDateString('pt-BR')} • {t.category} {t.accountName ? `• ${t.accountName}` : ''} {t.userName ? `• por ${t.userName}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-4">
-                          <p className={cn("font-black text-base", t.type === 'income' ? 'text-emerald-400' : 'text-rose-400')}>
-                            {t.type === 'income' ? '+' : '-'}{formatCurrency(t.amount)}
-                          </p>
-                          <button
-                            onClick={() => {
-                              if (confirm('Excluir esta movimentação?')) finance.deleteTransaction(t.id);
-                            }}
-                            className="p-1.5 text-zinc-600 hover:text-rose-400 rounded-lg transition-colors"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {filteredTransactions.length === 0 && (
-                    <div className="py-12 text-center text-zinc-500 text-xs">
-                      Nenhuma movimentação encontrada.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            <TransactionsLedger onNewAction={(type) => openQuickAction(type)} />
           )}
-
-          {/* 3. OBJETIVOS */}
+          {activeTab === 'budgets' && <BudgetsManager />}
+          {activeTab === 'recurring' && <RecurringManager />}
           {activeTab === 'goals' && <GoalTracker />}
-
-          {/* 4. CALENDÁRIO */}
           {activeTab === 'calendar' && <FinancialCalendar />}
-
-          {/* 5. INVESTIMENTOS */}
           {activeTab === 'investments' && <InvestmentsManager />}
-
-          {/* 6. TRÁFEGO */}
           {activeTab === 'traffic' && <TrafficManager />}
-
-          {/* 7. CLIENTES */}
           {activeTab === 'clients' && <ClientsManager />}
-
-          {/* 8. DÍVIDAS */}
           {activeTab === 'debts' && <DebtManagement />}
-
-          {/* 9. RELATÓRIOS */}
           {activeTab === 'reports' && <ReportsManager />}
 
-          {/* 10. HISTÓRICO */}
           {activeTab === 'history' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-2xl font-black text-white tracking-tight uppercase">Histórico e Auditoria</h2>
-                <p className="text-xs text-zinc-400">Registro de todas as ações e atualizações realizadas no sistema</p>
+                <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+                  Histórico e Auditoria
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Registro imutável das últimas ações realizadas no espaço.
+                </p>
               </div>
-
-              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-6 shadow-xl space-y-4">
-                {finance.logs.map(log => (
-                  <div key={log.id} className="p-3 border-b border-zinc-900 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-bold text-white">{log.action}</p>
-                      <p className="text-[10px] text-zinc-500">{log.details}</p>
-                    </div>
-                    <span className="text-[10px] text-zinc-500 font-mono">
-                      {new Date(log.timestamp).toLocaleString('pt-BR')}
-                    </span>
+              {finance.logs.length === 0 ? (
+                <EmptyState
+                  icon={<History className="h-6 w-6" />}
+                  title="Nenhum registro ainda"
+                  description="As movimentações e alterações do espaço aparecerão aqui automaticamente."
+                />
+              ) : (
+                <Card padding="none" className="overflow-hidden">
+                  <div className="divide-y divide-white/[0.05]">
+                    {finance.logs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-zinc-100">{log.action}</p>
+                          {log.details && <p className="text-[11px] text-zinc-500">{log.details}</p>}
+                        </div>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          {new Date(log.timestamp).toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-
-                {finance.logs.length === 0 && (
-                  <p className="text-xs text-zinc-500 text-center py-6">Nenhum log gravado até o momento.</p>
-                )}
-              </div>
+                </Card>
+              )}
             </div>
           )}
 
-          {/* 11. CONFIGURAÇÕES */}
           {activeTab === 'settings' && (
-            <div className="space-y-8">
-              <div>
-                <h2 className="text-2xl font-black text-white tracking-tight uppercase">Configurações</h2>
-                <p className="text-xs text-zinc-400">Preferências da conta, compartilhamento de espaço e gestão de equipe</p>
-              </div>
-
-              {/* Equipe e Compartilhamento */}
-              <TeamManagement />
-
-              <div className="bg-zinc-950 border border-zinc-800 p-6 rounded-3xl space-y-6 max-w-xl shadow-xl">
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Dados do Espaço</h3>
-                <div>
-                  <label className="block text-xs font-bold text-zinc-400 mb-1">Nome do Espaço</label>
-                  <p className="text-sm font-bold text-emerald-400">{finance.coupleData?.name || 'Espaço Principal'}</p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-400 mb-1">E-mail Cadastrado</label>
-                  <p className="text-sm text-zinc-300">{profile?.email}</p>
-                </div>
-
-                <div className="pt-4 border-t border-zinc-900">
-                  <button
-                    onClick={() => logout()}
-                    className="px-5 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-xs font-bold rounded-xl transition-all"
-                  >
-                    Encerrar Sessão
-                  </button>
-                </div>
-              </div>
-            </div>
+            <SettingsView onRetakeQuiz={() => setShowRetakeQuiz(true)} />
           )}
-
         </div>
       </main>
 
-      {/* Global Quick Action Modal */}
       <QuickActionModal
         isOpen={showQuickModal}
         onClose={() => setShowQuickModal(false)}
         defaultAction={quickActionDefault}
       />
 
-      {/* Global Search Popup */}
       <GlobalSearchModal
         isOpen={showSearchModal}
         onClose={() => setShowSearchModal(false)}
+        onSelectTab={(tab) => setActiveTab(tab)}
       />
 
-      {/* Mobile Bottom Navigation Bar */}
-      <MobileBottomNav
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-      />
+      <MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
     </div>
   );
 }

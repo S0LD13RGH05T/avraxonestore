@@ -1,31 +1,39 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
+import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 
+const env = import.meta.env ?? ({} as Record<string, string | undefined>);
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID
+  apiKey: env.VITE_FIREBASE_API_KEY,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: env.VITE_FIREBASE_APP_ID,
 };
 
-const app = initializeApp(firebaseConfig);
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId
+);
+
+export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 
-// Test Connection
-async function testConnection() {
+let cachedAI: AI | null = null;
+
+/**
+ * Lazily initializes Firebase AI Logic (Gemini Developer API backend).
+ * Requires provisioning AI Logic in the Firebase project (`npx firebase-tools init ailogic`).
+ */
+export function getFirebaseAI(): AI | null {
+  if (!isFirebaseConfigured) return null;
+  if (cachedAI) return cachedAI;
   try {
-    // Only test if we have a project ID to avoid unnecessary errors when config is empty
-    if (firebaseConfig.projectId) {
-      await getDocFromServer(doc(db, 'test', 'connection'));
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error("Please check your Firebase configuration.");
-    }
+    cachedAI = getAI(app, { backend: new GoogleAIBackend() });
+    return cachedAI;
+  } catch {
+    return null;
   }
 }
-testConnection();

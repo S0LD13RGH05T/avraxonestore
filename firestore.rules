@@ -1,22 +1,93 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Avrax Finance
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, must equal request.auth.uid / {userId})
+//   - email: string | null (optional, valid email or empty, <= 256 chars)
+//   - displayName: string | null (optional, <= 120 chars)
+//   - photoURL: string | null (optional, http(s) URL or empty, <= 2048 chars)
+//   - currentCoupleId: string | null (optional, valid workspace ID; removable via deleteField(); when set/changed, caller must be a member)
+//   - workspaceIds: list<string> | null (optional, <= 50 items)
+//   - balance: number | null (optional, finite number in [-1e12, 1e12])
+//   - role: string | null (optional, UI hint only: 'partner1' | 'partner2'; never trusted for authorization)
+//   - themeColor: string | null (optional, hex color ^#[0-9a-fA-F]{3,8}$ or empty)
+//   - onboardingCompleted: bool | null (optional)
+//   - onboardingAnswers: map | null (optional, OnboardingAnswers schema)
+//   - onboardingPlan: map | null (optional, OnboardingPlan schema)
+//
+// Collection: invites
+// Document ID: {inviteId} (auto-generated ID, <= 128 chars)
+// Fields:
+//   - id: string (optional, immutable, must equal {inviteId})
+//   - coupleId: string (required, immutable, valid workspace ID)
+//   - coupleName: string (optional, immutable, 1..120 chars)
+//   - ownerUid: string (required, immutable, must equal creator's request.auth.uid)
+//   - ownerName: string (optional, immutable, 1..256 chars)
+//   - token: string (required, immutable, 16..128 URL-safe chars)
+//   - code: string (required, immutable, 4..8 numeric digits)
+//   - status: string (required, 'PENDENTE' on create; transitions from 'PENDENTE' -> 'ACEITO' | 'EXPIRADO' | 'CANCELADO')
+//   - createdAt: string (required, immutable, ISO-8601 date/time string)
+//   - expiresAt: string (required, immutable, ISO-8601 date/time string, > createdAt)
+//   - acceptedByUid: string (present iff status == 'ACEITO', must equal request.auth.uid)
+//   - acceptedByName: string (present iff status == 'ACEITO', 1..256 chars)
+//   - acceptedAt: string (present iff status == 'ACEITO', ISO-8601 date/time string)
+//
+// Collection: couples
+// Document ID: {coupleId} (e.g. 'space_<hex>', <= 128 chars)
+// Fields:
+//   - partner1: string (required, immutable, creator UID)
+//   - partner2: string | null (optional, must be null/absent on create; set only when a joiner claims the vacant slot with their own UID; cleared to null by partner1 or partner2)
+//   - partner2Name: string | null (optional, <= 256 chars, null/absent on create)
+//   - inviteCode: string (optional, 4..64 chars)
+//   - type: string (optional, 'Personal' | 'Business')
+//   - name: string (optional, 1..120 chars)
+//   - createdAt: string (required, immutable, ISO-8601 date/time string)
+//
+// Subcollections under couples/{coupleId}/ (member-only; create uses getAfter() so onboarding writeBatch can create the workspace and seed initial records atomically):
+//   - transactions/{transactionId}: Financial entries (userId required == creator UID, immutable on update)
+//   - accounts/{accountId}: Bank, digital, wallet, cash, or other accounts
+//   - clients/{clientId}: Client contracts and payment history (payments list <= 500)
+//   - creditCards/{cardId}: Credit cards (lastFourDigits <= 4 chars)
+//   - investments/{investmentId}: Investment positions
+//   - traffic/{trafficId}: Paid traffic campaigns
+//   - commitments/{commitmentId}: Scheduled financial commitments
+//   - debts/{debtId}: Debts and installment liabilities
+//   - goals/{goalId}: Financial goals
+//   - budgets/{budgetId}: Category spending budgets
+//   - categories/{categoryId}: Default and custom transaction categories
+//   - recurringTransactions/{recurringId}: Recurring income/expense templates
+//   - logs/{logId}: Append-only workspace audit logs (update and delete denied)
+//
+// Note on Firestore Rules CEL limitations:
+//   - Firestore Rules v2 does not support list iteration macros (e.g. .all()), so non-enum lists
+//     (workspaceIds, actionSteps, suggestedBudgets, tags, payments) are bounded by element count.
+//   - Date/time fields are currently stored as ISO-8601 strings; regex checks validate format only
+//     and cannot be compared against server-side request.time.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default Deny
+
+    // Default deny for all unmatched paths
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper Functions
-    function isSignedIn() {
+    // ===============================================================
+    // Core Auth & Request Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function isOwner(targetUid) {
+      return isAuthenticated() && request.auth.uid == targetUid;
     }
 
     function incoming() {
@@ -27,93 +98,1236 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function getCouple(coupleId) {
-      return get(/databases/$(database)/documents/couples/$(coupleId)).data;
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
     }
 
-    function isMemberOfCouple(coupleId) {
-      let couple = getCouple(coupleId);
-      return isSignedIn() && (couple.partner1 == request.auth.uid || couple.partner2 == request.auth.uid);
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
     }
 
-    // User Profile
+    function hasAllKeys(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyKeys(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Primitive & Format Validators
+    // ===============================================================
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() > 0 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 256 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 2048 &&
+             (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // Validates YYYY-MM-DD or full ISO-8601 timestamp format (format only, not calendar validity)
+    function isValidIsoTimestamp(val) {
+      return val is string &&
+             val.size() >= 10 &&
+             val.size() <= 40 &&
+             val.matches('^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?)?$');
+    }
+
+    // Explicit bounds also reject NaN and +/-Infinity
+    function isFiniteNumber(val) {
+      return val is number && val >= -1000000000000 && val <= 1000000000000;
+    }
+
+    function isNonNegNumber(val) {
+      return val is number && val >= 0 && val <= 1000000000000;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isStringInRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function optString(data, field, minLen, maxLen) {
+      return !(field in data) || isStringInRange(data[field], minLen, maxLen);
+    }
+
+    function optNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isStringInRange(data[field], minLen, maxLen);
+    }
+
+    function optNullableBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function optNullableFiniteNumber(data, field) {
+      return !(field in data) || data[field] == null || isFiniteNumber(data[field]);
+    }
+
+    function optNullableNonNegNumber(data, field) {
+      return !(field in data) || data[field] == null || isNonNegNumber(data[field]);
+    }
+
+    function optNullableNumberInRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    function optNullableList(data, field, maxSize) {
+      return !(field in data) || data[field] == null || isValidList(data[field], maxSize);
+    }
+
+    function optNullableIsoOrEmpty(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] == '' ||
+             isValidIsoTimestamp(data[field]);
+    }
+
+    function optNullableEnum(data, field, allowedValues) {
+      return !(field in data) || data[field] == null || (data[field] in allowedValues);
+    }
+
+    // ===============================================================
+    // Workspace / Couple Membership Helpers
+    // ===============================================================
+
+    function isPartner2Vacant(coupleData) {
+      return !('partner2' in coupleData) || coupleData.partner2 == null;
+    }
+
+    function isCoupleDataMember(coupleData) {
+      return isAuthenticated() &&
+             (('partner1' in coupleData && coupleData.partner1 == request.auth.uid) ||
+              ('partner2' in coupleData && coupleData.partner2 == request.auth.uid));
+    }
+
+    function isMemberOfCouple(cId) {
+      let couplePath = /databases/$(database)/documents/couples/$(cId);
+      return isAuthenticated() &&
+             isValidId(cId) &&
+             exists(couplePath) &&
+             isCoupleDataMember(get(couplePath).data);
+    }
+
+    // Reads post-batch state so onboarding writeBatch can create /couples/{cId}
+    // and seed categories/budgets/goals/logs atomically. For standalone writes,
+    // getAfter() behaves identically to get().
+    function isMemberOfCoupleAfter(cId) {
+      let couplePath = /databases/$(database)/documents/couples/$(cId);
+      return isAuthenticated() &&
+             isValidId(cId) &&
+             existsAfter(couplePath) &&
+             isCoupleDataMember(getAfter(couplePath).data);
+    }
+
+    function isCoupleOpenForJoin(cId) {
+      let couplePath = /databases/$(database)/documents/couples/$(cId);
+      return isAuthenticated() &&
+             isValidId(cId) &&
+             exists(couplePath) &&
+             !isCoupleDataMember(get(couplePath).data) &&
+             isPartner2Vacant(get(couplePath).data);
+    }
+
+    function bothInCoupleData(coupleData, uidA, uidB) {
+      return ('partner1' in coupleData) &&
+             ('partner2' in coupleData) &&
+             coupleData.partner2 != null &&
+             ((coupleData.partner1 == uidA && coupleData.partner2 == uidB) ||
+              (coupleData.partner1 == uidB && coupleData.partner2 == uidA));
+    }
+
+    function areBothMembersOfCouple(cId, uidA, uidB) {
+      let couplePath = /databases/$(database)/documents/couples/$(cId);
+      return exists(couplePath) && bothInCoupleData(get(couplePath).data, uidA, uidB);
+    }
+
+    function isPartnerInUserActiveCouple(meData, targetUid) {
+      return ('currentCoupleId' in meData) &&
+             isValidId(meData.currentCoupleId) &&
+             areBothMembersOfCouple(meData.currentCoupleId, request.auth.uid, targetUid);
+    }
+
+    function isWorkspacePartner(targetUid) {
+      let mePath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isAuthenticated() &&
+             exists(mePath) &&
+             isPartnerInUserActiveCouple(get(mePath).data, targetUid);
+    }
+
+    // Shared scoping and immutability helpers for /couples/{coupleId}/* subcollections
+    function subcollectionIdsValidOnCreate(data, cId, docId) {
+      return (!('id' in data) || (data.id is string && data.id == docId)) &&
+             (!('coupleId' in data) || (data.coupleId is string && data.coupleId == cId)) &&
+             (!('userId' in data) || (data.userId is string && data.userId == request.auth.uid));
+    }
+
+    function subcollectionIdsValidOnUpdate(data, prev, cId, docId) {
+      return (!('id' in data) || (data.id is string && data.id == docId)) &&
+             (!('coupleId' in data) || (data.coupleId is string && data.coupleId == cId)) &&
+             (!('coupleId' in prev) || (('coupleId' in data) && data.coupleId == prev.coupleId)) &&
+             (!('userId' in prev) || (('userId' in data) && data.userId == prev.userId)) &&
+             (('userId' in prev) || !('userId' in data) || (data.userId is string && data.userId == request.auth.uid)) &&
+             (!('createdAt' in prev) || (('createdAt' in data) && data.createdAt == prev.createdAt));
+    }
+
+    // ===============================================================
+    // /users/{userId}
+    // ===============================================================
+
     match /users/{userId} {
-      function isValidUser(data) {
-        return data.uid == request.auth.uid &&
-               (data.email == null || data.email is string) && (data.email.size() <= 256 || data.email == null);
+      function isValidOnboardingAnswers(ans) {
+        return ans is map &&
+               hasOnlyKeys(ans, [
+                 'workProfile',
+                 'incomeRange',
+                 'exactMonthlyIncome',
+                 'reserveStatus',
+                 'hasActiveDebts',
+                 'estimatedDebtAmount',
+                 'primaryFocus',
+                 'workspaceName'
+               ]) &&
+               hasAllKeys(ans, [
+                 'workProfile',
+                 'incomeRange',
+                 'reserveStatus',
+                 'hasActiveDebts',
+                 'primaryFocus',
+                 'workspaceName'
+               ]) &&
+               ans.workProfile in ['clt', 'autonomo', 'empresario', 'investidor', 'estudante'] &&
+               ans.incomeRange in ['ate_3k', '3k_7k', '7k_15k', '15k_30k', 'acima_30k'] &&
+               optNullableNonNegNumber(ans, 'exactMonthlyIncome') &&
+               ans.reserveStatus in ['nenhuma', 'menos_3m', '3_a_6m', 'mais_6m'] &&
+               ans.hasActiveDebts is bool &&
+               optNullableNonNegNumber(ans, 'estimatedDebtAmount') &&
+               ans.primaryFocus in [
+                 'sair_dividas',
+                 'organizar_gastos',
+                 'juntar_meta',
+                 'escalar_negocio',
+                 'investir'
+               ] &&
+               isStringInRange(ans.workspaceName, 0, 120);
       }
 
-      allow get: if isSignedIn();
-      allow create: if isOwner(userId) && isValidUser(incoming());
-      allow update: if isOwner(userId) && isValidUser(incoming());
+      function isValidSplitRule(rule) {
+        return rule is map &&
+               hasOnlyKeys(rule, ['essentials', 'lifestyle', 'goalsAndReserve', 'label']) &&
+               hasAllKeys(rule, ['essentials', 'lifestyle', 'goalsAndReserve', 'label']) &&
+               isNumberInRange(rule.essentials, 0, 100) &&
+               isNumberInRange(rule.lifestyle, 0, 100) &&
+               isNumberInRange(rule.goalsAndReserve, 0, 100) &&
+               isStringInRange(rule.label, 0, 120);
+      }
+
+      function isValidSuggestedGoal(goal) {
+        return goal is map &&
+               hasOnlyKeys(goal, [
+                 'title',
+                 'category',
+                 'targetAmount',
+                 'deadlineMonths',
+                 'priority',
+                 'description'
+               ]) &&
+               hasAllKeys(goal, [
+                 'title',
+                 'category',
+                 'targetAmount',
+                 'deadlineMonths',
+                 'priority'
+               ]) &&
+               isStringInRange(goal.title, 1, 160) &&
+               isStringInRange(goal.category, 0, 100) &&
+               isNonNegNumber(goal.targetAmount) &&
+               isNumberInRange(goal.deadlineMonths, 0, 1200) &&
+               goal.priority in ['low', 'medium', 'high'] &&
+               optNullableString(goal, 'description', 0, 1000);
+      }
+
+      function isValidOnboardingPlan(plan) {
+        return plan is map &&
+               hasOnlyKeys(plan, [
+                 'source',
+                 'headline',
+                 'summary',
+                 'recommendedWorkspaceType',
+                 'priorityModules',
+                 'splitRule',
+                 'actionSteps',
+                 'suggestedBudgets',
+                 'suggestedGoal',
+                 'createdAt'
+               ]) &&
+               hasAllKeys(plan, [
+                 'source',
+                 'headline',
+                 'summary',
+                 'recommendedWorkspaceType',
+                 'priorityModules',
+                 'splitRule',
+                 'actionSteps',
+                 'suggestedBudgets',
+                 'suggestedGoal',
+                 'createdAt'
+               ]) &&
+               plan.source in ['ai', 'smart_engine'] &&
+               isStringInRange(plan.headline, 1, 300) &&
+               isStringInRange(plan.summary, 1, 2000) &&
+               plan.recommendedWorkspaceType in ['Personal', 'Business'] &&
+               isValidList(plan.priorityModules, 15) &&
+               plan.priorityModules.hasOnly([
+                 'home',
+                 'transactions',
+                 'budgets',
+                 'recurring',
+                 'goals',
+                 'calendar',
+                 'investments',
+                 'traffic',
+                 'clients',
+                 'debts',
+                 'reports',
+                 'history',
+                 'settings'
+               ]) &&
+               isValidSplitRule(plan.splitRule) &&
+               isValidList(plan.actionSteps, 20) &&
+               isValidList(plan.suggestedBudgets, 30) &&
+               (plan.suggestedGoal == null || isValidSuggestedGoal(plan.suggestedGoal)) &&
+               isValidIsoTimestamp(plan.createdAt);
+      }
+
+      function isValidUser(data) {
+        return hasOnlyKeys(data, [
+                 'uid',
+                 'email',
+                 'displayName',
+                 'photoURL',
+                 'currentCoupleId',
+                 'workspaceIds',
+                 'balance',
+                 'role',
+                 'themeColor',
+                 'onboardingCompleted',
+                 'onboardingAnswers',
+                 'onboardingPlan'
+               ]) &&
+               hasAllKeys(data, ['uid']) &&
+               data.uid is string &&
+               data.uid == request.auth.uid &&
+               data.uid == userId &&
+               (!('email' in data) || data.email == null || data.email == '' || isValidEmail(data.email)) &&
+               optNullableString(data, 'displayName', 0, 120) &&
+               (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL)) &&
+               (!('currentCoupleId' in data) || data.currentCoupleId == null || isValidId(data.currentCoupleId)) &&
+               optNullableList(data, 'workspaceIds', 50) &&
+               optNullableFiniteNumber(data, 'balance') &&
+               optNullableEnum(data, 'role', ['partner1', 'partner2']) &&
+               (!('themeColor' in data) ||
+                data.themeColor == null ||
+                data.themeColor == '' ||
+                (data.themeColor is string && data.themeColor.matches('^#[0-9a-fA-F]{3,8}$'))) &&
+               optNullableBool(data, 'onboardingCompleted') &&
+               (!('onboardingAnswers' in data) || data.onboardingAnswers == null || isValidOnboardingAnswers(data.onboardingAnswers)) &&
+               (!('onboardingPlan' in data) || data.onboardingPlan == null || isValidOnboardingPlan(data.onboardingPlan));
+      }
+
+      function isValidUserCoupleOnCreate(data) {
+        return !('currentCoupleId' in data) ||
+               data.currentCoupleId == null ||
+               isMemberOfCoupleAfter(data.currentCoupleId);
+      }
+
+      function isValidUserCoupleOnUpdate(data, prev) {
+        return !('currentCoupleId' in data) ||
+               data.currentCoupleId == null ||
+               (('currentCoupleId' in prev) && data.currentCoupleId == prev.currentCoupleId) ||
+               isMemberOfCoupleAfter(data.currentCoupleId);
+      }
+
+      // Owner can read their own profile; active workspace partner can fetch partner profile
+      // (used by useFinance.tsx). Blanket reads and collection listing are denied.
+      // Note: consider removing partner reads and denormalizing name/photo onto /couples
+      // so PII (email, income/debt onboardingAnswers) stays strictly owner-only.
+      allow get: if isOwner(userId) || isWorkspacePartner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       uidUnchanged() &&
+                       isValidUser(incoming()) &&
+                       isValidUserCoupleOnCreate(incoming());
+      allow update: if isOwner(userId) &&
+                       uidNotModified() &&
+                       isValidUser(incoming()) &&
+                       isValidUserCoupleOnUpdate(incoming(), existing());
+      allow delete: if false;
     }
 
-    // Invites Collection
+    // ===============================================================
+    // /invites/{inviteId}
+    // ===============================================================
+
     match /invites/{inviteId} {
-      // Anyone can query an invite by token or 4-digit code to validate it
-      allow read: if true;
-      // Created by workspace members
-      allow create: if isSignedIn();
-      // Updated when accepted, cancelled or expired
-      allow update: if isSignedIn();
+      function isValidInvite(data, invId) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'coupleName',
+                 'ownerUid',
+                 'ownerName',
+                 'token',
+                 'code',
+                 'status',
+                 'createdAt',
+                 'expiresAt',
+                 'acceptedByUid',
+                 'acceptedByName',
+                 'acceptedAt'
+               ]) &&
+               hasAllKeys(data, [
+                 'coupleId',
+                 'ownerUid',
+                 'token',
+                 'code',
+                 'status',
+                 'createdAt',
+                 'expiresAt'
+               ]) &&
+               (!('id' in data) || (data.id is string && data.id == invId)) &&
+               isValidId(data.coupleId) &&
+               optString(data, 'coupleName', 1, 120) &&
+               isStringInRange(data.ownerUid, 1, 128) &&
+               optString(data, 'ownerName', 1, 256) &&
+               data.token is string &&
+               data.token.size() >= 16 &&
+               data.token.size() <= 128 &&
+               data.token.matches('^[a-zA-Z0-9_\\-]+$') &&
+               data.code is string &&
+               data.code.matches('^[0-9]{4,8}$') &&
+               data.status in ['PENDENTE', 'ACEITO', 'EXPIRADO', 'CANCELADO'] &&
+               isValidIsoTimestamp(data.createdAt) &&
+               isValidIsoTimestamp(data.expiresAt) &&
+               data.expiresAt > data.createdAt &&
+               optString(data, 'acceptedByUid', 1, 128) &&
+               optString(data, 'acceptedByName', 1, 256) &&
+               (!('acceptedAt' in data) || isValidIsoTimestamp(data.acceptedAt)) &&
+               (data.status == 'ACEITO'
+                 ? hasAllKeys(data, ['acceptedByUid', 'acceptedByName', 'acceptedAt'])
+                 : (!('acceptedByUid' in data) && !('acceptedByName' in data) && !('acceptedAt' in data)));
+      }
+
+      function isValidInviteTransition(data, prev) {
+        let affected = data.diff(prev).affectedKeys();
+        let isAccept =
+          data.status == 'ACEITO' &&
+          affected.hasOnly(['status', 'acceptedByUid', 'acceptedByName', 'acceptedAt']) &&
+          prev.ownerUid != request.auth.uid &&
+          data.acceptedByUid == request.auth.uid &&
+          isCoupleOpenForJoin(prev.coupleId);
+        let isCancel =
+          data.status == 'CANCELADO' &&
+          affected.hasOnly(['status']) &&
+          prev.ownerUid == request.auth.uid;
+        let isExpire =
+          data.status == 'EXPIRADO' &&
+          affected.hasOnly(['status']);
+        return ('status' in prev) &&
+               prev.status == 'PENDENTE' &&
+               ('ownerUid' in prev) &&
+               ('coupleId' in prev) &&
+               areImmutableFieldsUnchanged([
+                 'id',
+                 'coupleId',
+                 'coupleName',
+                 'ownerUid',
+                 'ownerName',
+                 'token',
+                 'code',
+                 'createdAt',
+                 'expiresAt'
+               ]) &&
+               (isAccept || isCancel || isExpire);
+      }
+
+      // Explicitly public so unauthenticated/signed-in users can inspect invites via
+      // token or 4-digit code (getInviteByToken / getInviteByCode). Note: because
+      // Firestore rules cannot inspect arbitrary where() query values, this permits
+      // listing; migrate to token-keyed get() or a Cloud Function before broad launch.
+      allow get, list: if true;
+
+      allow create: if isAuthenticated() &&
+                       isValidId(inviteId) &&
+                       isValidInvite(incoming(), inviteId) &&
+                       incoming().status == 'PENDENTE' &&
+                       incoming().ownerUid == request.auth.uid &&
+                       isMemberOfCouple(incoming().coupleId);
+
+      // Signed-in only; unauthenticated expiration attempts are ignored by inviteService.ts
+      allow update: if isAuthenticated() &&
+                       isValidInvite(incoming(), inviteId) &&
+                       isValidInviteTransition(incoming(), existing());
+
+      allow delete: if false;
     }
 
-    // Couple/Space Document
+    // ===============================================================
+    // /couples/{coupleId}
+    // ===============================================================
+
     match /couples/{coupleId} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn();
+      function isValidCouple(data) {
+        return hasOnlyKeys(data, [
+                 'partner1',
+                 'partner2',
+                 'partner2Name',
+                 'inviteCode',
+                 'type',
+                 'name',
+                 'createdAt'
+               ]) &&
+               hasAllKeys(data, ['partner1', 'createdAt']) &&
+               isStringInRange(data.partner1, 1, 128) &&
+               optNullableString(data, 'partner2', 1, 128) &&
+               optNullableString(data, 'partner2Name', 0, 256) &&
+               optString(data, 'inviteCode', 4, 64) &&
+               optNullableEnum(data, 'type', ['Personal', 'Business']) &&
+               optString(data, 'name', 1, 120) &&
+               isValidIsoTimestamp(data.createdAt);
+      }
+
+      function isValidCoupleUpdate(data, prev) {
+        let affected = data.diff(prev).affectedKeys();
+        let partner2Cleared =
+          isPartner2Vacant(data) &&
+          (!('partner2Name' in data) || data.partner2Name == null);
+        // Owner can update workspace metadata or remove partner2 (cannot assign an arbitrary UID)
+        let isOwnerEdit =
+          ('partner1' in prev) &&
+          prev.partner1 == request.auth.uid &&
+          areImmutableFieldsUnchanged(['partner1', 'createdAt']) &&
+          (!affected.hasAny(['partner2', 'partner2Name']) || partner2Cleared);
+        // Existing partner2 can update their own partner2Name or leave (clear partner2)
+        let isPartner2Edit =
+          ('partner2' in prev) &&
+          prev.partner2 == request.auth.uid &&
+          affected.hasOnly(['partner2', 'partner2Name']) &&
+          (partner2Cleared || (('partner2' in data) && data.partner2 == request.auth.uid));
+        // Signed-in non-owner can claim an empty partner2 slot with their own UID only
+        let isJoinClaim =
+          ('partner1' in prev) &&
+          prev.partner1 != request.auth.uid &&
+          isPartner2Vacant(prev) &&
+          affected.hasOnly(['partner2', 'partner2Name']) &&
+          ('partner2' in data) &&
+          data.partner2 == request.auth.uid;
+        return isOwnerEdit || isPartner2Edit || isJoinClaim;
+      }
+
+      // Direct get is limited to members, non-existent docs, or vacant workspaces.
+      allow get: if isAuthenticated() &&
+                    (resource == null ||
+                     isCoupleDataMember(existing()) ||
+                     isPartner2Vacant(existing()));
+
+      // Currently required for Onboarding.tsx query(couples, where('inviteCode', '==', code)).
+      // Note: tighten to isCoupleDataMember(existing()) once invite-code lookup/join moves
+      // to a token-keyed lookup collection or Cloud Function.
+      allow list: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidId(coupleId) &&
+                       isValidCouple(incoming()) &&
+                       incoming().partner1 == request.auth.uid &&
+                       isPartner2Vacant(incoming()) &&
+                       (!('partner2Name' in incoming()) || incoming().partner2Name == null);
+
+      allow update: if isAuthenticated() &&
+                       isValidCouple(incoming()) &&
+                       isValidCoupleUpdate(incoming(), existing());
+
+      allow delete: if false;
     }
+
+    // ===============================================================
+    // /couples/{coupleId} Subcollections
+    // ===============================================================
 
     // Transactions
     match /couples/{coupleId}/transactions/{transactionId} {
-      allow list, get: if isMemberOfCouple(coupleId);
-      allow create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidInstallmentInfo(info) {
+        return info is map &&
+               hasOnlyKeys(info, ['current', 'total', 'groupId']) &&
+               hasAllKeys(info, ['current', 'total']) &&
+               isNumberInRange(info.current, 1, 600) &&
+               isNumberInRange(info.total, 1, 600) &&
+               optNullableString(info, 'groupId', 0, 128);
+      }
+
+      function isValidTransaction(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'type',
+                 'category',
+                 'amount',
+                 'description',
+                 'date',
+                 'status',
+                 'accountId',
+                 'accountName',
+                 'toAccountId',
+                 'toAccountName',
+                 'creditCardId',
+                 'creditCardName',
+                 'paymentMethod',
+                 'goalId',
+                 'clientId',
+                 'clientName',
+                 'paymentId',
+                 'source',
+                 'sourceId',
+                 'installmentInfo',
+                 'isRecurring',
+                 'recurringId',
+                 'tags',
+                 'notes',
+                 'userName',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['userId', 'type', 'amount', 'date']) &&
+               isStringInRange(data.userId, 1, 128) &&
+               data.type in ['income', 'expense', 'investment', 'transfer'] &&
+               optNullableString(data, 'category', 0, 100) &&
+               isNonNegNumber(data.amount) &&
+               optNullableString(data, 'description', 0, 300) &&
+               isValidIsoTimestamp(data.date) &&
+               optNullableEnum(data, 'status', ['paid', 'pending', 'scheduled', 'cancelled']) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'accountName', 0, 160) &&
+               optNullableString(data, 'toAccountId', 0, 128) &&
+               optNullableString(data, 'toAccountName', 0, 160) &&
+               optNullableString(data, 'creditCardId', 0, 128) &&
+               optNullableString(data, 'creditCardName', 0, 160) &&
+               optNullableString(data, 'paymentMethod', 0, 50) &&
+               optNullableString(data, 'goalId', 0, 128) &&
+               optNullableString(data, 'clientId', 0, 128) &&
+               optNullableString(data, 'clientName', 0, 160) &&
+               optNullableString(data, 'paymentId', 0, 128) &&
+               optNullableEnum(data, 'source', [
+                 'MANUAL',
+                 'CLIENT_PAYMENT',
+                 'TRAFFIC_EXPENSE',
+                 'DEBT_PAYMENT',
+                 'INVESTMENT',
+                 'TRANSFER',
+                 'RECURRING'
+               ]) &&
+               optNullableString(data, 'sourceId', 0, 128) &&
+               (!('installmentInfo' in data) || data.installmentInfo == null || isValidInstallmentInfo(data.installmentInfo)) &&
+               optNullableBool(data, 'isRecurring') &&
+               optNullableString(data, 'recurringId', 0, 128) &&
+               optNullableList(data, 'tags', 30) &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableString(data, 'userName', 0, 256) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(transactionId) &&
+                       isValidTransaction(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, transactionId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidTransaction(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, transactionId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Accounts
     match /couples/{coupleId}/accounts/{accountId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidAccount(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'name',
+                 'type',
+                 'balance',
+                 'initialBalance',
+                 'institution',
+                 'color',
+                 'includeInTotal',
+                 'isActive',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['name', 'type', 'balance']) &&
+               isStringInRange(data.name, 1, 120) &&
+               data.type in ['bank', 'wallet', 'digital', 'cash', 'other'] &&
+               isFiniteNumber(data.balance) &&
+               optNullableFiniteNumber(data, 'initialBalance') &&
+               optNullableString(data, 'institution', 0, 120) &&
+               optNullableString(data, 'color', 0, 32) &&
+               optNullableBool(data, 'includeInTotal') &&
+               optNullableBool(data, 'isActive') &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(accountId) &&
+                       isValidAccount(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, accountId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidAccount(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, accountId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Clients
     match /couples/{coupleId}/clients/{clientId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidClient(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'name',
+                 'phone',
+                 'email',
+                 'service',
+                 'amount',
+                 'totalAmount',
+                 'paidAmount',
+                 'remainingAmount',
+                 'contractDate',
+                 'paymentDate',
+                 'status',
+                 'notes',
+                 'payments',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['name', 'status']) &&
+               (('totalAmount' in data && data.totalAmount != null) ||
+                ('amount' in data && data.amount != null)) &&
+               isStringInRange(data.name, 1, 160) &&
+               optNullableString(data, 'phone', 0, 40) &&
+               optNullableString(data, 'email', 0, 256) &&
+               optNullableString(data, 'service', 0, 200) &&
+               optNullableNonNegNumber(data, 'amount') &&
+               optNullableNonNegNumber(data, 'totalAmount') &&
+               optNullableNonNegNumber(data, 'paidAmount') &&
+               optNullableNonNegNumber(data, 'remainingAmount') &&
+               optNullableIsoOrEmpty(data, 'contractDate') &&
+               optNullableIsoOrEmpty(data, 'paymentDate') &&
+               data.status in [
+                 'AGUARDANDO',
+                 'PAGAMENTO PARCIAL',
+                 'PAGO',
+                 'ATRASADO',
+                 'CANCELADO',
+                 'ATIVO',
+                 'PENDENTE',
+                 'A RECEBER'
+               ] &&
+               optNullableString(data, 'notes', 0, 4000) &&
+               optNullableList(data, 'payments', 500) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(clientId) &&
+                       ('totalAmount' in incoming()) &&
+                       incoming().totalAmount != null &&
+                       isValidClient(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, clientId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidClient(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, clientId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Credit Cards
     match /couples/{coupleId}/creditCards/{cardId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidCreditCard(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'name',
+                 'institution',
+                 'flag',
+                 'lastFourDigits',
+                 'limit',
+                 'balance',
+                 'closingDay',
+                 'dueDate',
+                 'accountId',
+                 'color',
+                 'isActive',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['name', 'limit', 'closingDay', 'dueDate']) &&
+               isStringInRange(data.name, 1, 120) &&
+               optNullableString(data, 'institution', 0, 120) &&
+               optNullableString(data, 'flag', 0, 40) &&
+               optNullableString(data, 'lastFourDigits', 0, 4) &&
+               isNonNegNumber(data.limit) &&
+               optNullableFiniteNumber(data, 'balance') &&
+               isNumberInRange(data.closingDay, 1, 31) &&
+               isNumberInRange(data.dueDate, 1, 31) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'color', 0, 32) &&
+               optNullableBool(data, 'isActive') &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(cardId) &&
+                       isValidCreditCard(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, cardId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidCreditCard(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, cardId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Investments
     match /couples/{coupleId}/investments/{investmentId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidInvestment(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'asset',
+                 'category',
+                 'investedAmount',
+                 'currentAmount',
+                 'quantity',
+                 'price',
+                 'date',
+                 'accountId',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['asset', 'category', 'investedAmount', 'currentAmount']) &&
+               isStringInRange(data.asset, 1, 120) &&
+               data.category in ['renda_fixa', 'acoes', 'etfs', 'cripto', 'fundos', 'outros'] &&
+               isNonNegNumber(data.investedAmount) &&
+               isNonNegNumber(data.currentAmount) &&
+               optNullableNonNegNumber(data, 'quantity') &&
+               optNullableNonNegNumber(data, 'price') &&
+               optNullableIsoOrEmpty(data, 'date') &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(investmentId) &&
+                       isValidInvestment(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, investmentId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidInvestment(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, investmentId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Traffic Campaigns
     match /couples/{coupleId}/traffic/{trafficId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidTrafficCampaign(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'name',
+                 'investment',
+                 'returnAmount',
+                 'roas',
+                 'date',
+                 'accountId',
+                 'accountName',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['name', 'investment', 'returnAmount', 'date']) &&
+               isStringInRange(data.name, 1, 160) &&
+               isNonNegNumber(data.investment) &&
+               isNonNegNumber(data.returnAmount) &&
+               optNullableNonNegNumber(data, 'roas') &&
+               isValidIsoTimestamp(data.date) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'accountName', 0, 160) &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(trafficId) &&
+                       isValidTrafficCampaign(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, trafficId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidTrafficCampaign(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, trafficId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Commitments
     match /couples/{coupleId}/commitments/{commitmentId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidCommitment(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'title',
+                 'amount',
+                 'type',
+                 'dueDate',
+                 'status',
+                 'category',
+                 'accountId',
+                 'recurrence',
+                 'paidAt',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['title', 'amount', 'type', 'dueDate', 'status']) &&
+               isStringInRange(data.title, 1, 160) &&
+               isNonNegNumber(data.amount) &&
+               data.type in ['income', 'expense', 'investment'] &&
+               isValidIsoTimestamp(data.dueDate) &&
+               data.status in ['pending', 'completed'] &&
+               optNullableString(data, 'category', 0, 100) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableEnum(data, 'recurrence', ['none', 'weekly', 'monthly', 'yearly']) &&
+               optNullableIsoOrEmpty(data, 'paidAt') &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(commitmentId) &&
+                       isValidCommitment(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, commitmentId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidCommitment(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, commitmentId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Debts
     match /couples/{coupleId}/debts/{debtId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidDebt(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'title',
+                 'creditor',
+                 'category',
+                 'totalAmount',
+                 'remainingAmount',
+                 'totalInstallments',
+                 'paidInstallments',
+                 'status',
+                 'monthlyPayment',
+                 'startDate',
+                 'dueDate',
+                 'interestRate',
+                 'accountId',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['title', 'totalAmount', 'remainingAmount', 'status']) &&
+               isStringInRange(data.title, 1, 160) &&
+               optNullableString(data, 'creditor', 0, 160) &&
+               optNullableString(data, 'category', 0, 100) &&
+               isNonNegNumber(data.totalAmount) &&
+               isNonNegNumber(data.remainingAmount) &&
+               optNullableNumberInRange(data, 'totalInstallments', 0, 1200) &&
+               optNullableNumberInRange(data, 'paidInstallments', 0, 1200) &&
+               data.status in ['active', 'paid', 'delayed'] &&
+               optNullableNonNegNumber(data, 'monthlyPayment') &&
+               optNullableIsoOrEmpty(data, 'startDate') &&
+               optNullableIsoOrEmpty(data, 'dueDate') &&
+               optNullableNumberInRange(data, 'interestRate', 0, 10000) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(debtId) &&
+                       isValidDebt(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, debtId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidDebt(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, debtId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
     // Goals
     match /couples/{coupleId}/goals/{goalId} {
-      allow list, get, create, update, delete: if isMemberOfCouple(coupleId);
+      function isValidGoal(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'title',
+                 'category',
+                 'targetAmount',
+                 'currentAmount',
+                 'deadline',
+                 'status',
+                 'priority',
+                 'accountId',
+                 'autoSaveAmount',
+                 'description',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['title', 'targetAmount', 'currentAmount', 'status']) &&
+               isStringInRange(data.title, 1, 160) &&
+               optNullableString(data, 'category', 0, 100) &&
+               isNonNegNumber(data.targetAmount) &&
+               isFiniteNumber(data.currentAmount) &&
+               optNullableIsoOrEmpty(data, 'deadline') &&
+               data.status in ['in_progress', 'completed'] &&
+               optNullableEnum(data, 'priority', ['low', 'medium', 'high']) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableNonNegNumber(data, 'autoSaveAmount') &&
+               optNullableString(data, 'description', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(goalId) &&
+                       isValidGoal(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, goalId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidGoal(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, goalId);
+      allow delete: if isMemberOfCouple(coupleId);
     }
 
-    // Logs
+    // Budgets
+    match /couples/{coupleId}/budgets/{budgetId} {
+      function isValidBudget(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'category',
+                 'limitAmount',
+                 'period',
+                 'alertThreshold',
+                 'isActive',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['category', 'limitAmount', 'period', 'isActive']) &&
+               isStringInRange(data.category, 1, 100) &&
+               isNonNegNumber(data.limitAmount) &&
+               data.period in ['weekly', 'monthly', 'yearly'] &&
+               optNullableNumberInRange(data, 'alertThreshold', 0, 100) &&
+               data.isActive is bool &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(budgetId) &&
+                       isValidBudget(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, budgetId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidBudget(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, budgetId);
+      allow delete: if isMemberOfCouple(coupleId);
+    }
+
+    // Categories
+    match /couples/{coupleId}/categories/{categoryId} {
+      function isValidCategory(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'name',
+                 'type',
+                 'color',
+                 'icon',
+                 'isDefault',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, ['name', 'type']) &&
+               isStringInRange(data.name, 1, 100) &&
+               data.type in ['income', 'expense', 'investment'] &&
+               optNullableString(data, 'color', 0, 32) &&
+               optNullableString(data, 'icon', 0, 64) &&
+               optNullableBool(data, 'isDefault') &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(categoryId) &&
+                       isValidCategory(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, categoryId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidCategory(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, categoryId);
+      allow delete: if isMemberOfCouple(coupleId);
+    }
+
+    // Recurring Transactions
+    match /couples/{coupleId}/recurringTransactions/{recurringId} {
+      function isValidRecurringTransaction(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'title',
+                 'type',
+                 'category',
+                 'amount',
+                 'frequency',
+                 'dayOfMonth',
+                 'nextDueDate',
+                 'accountId',
+                 'accountName',
+                 'paymentMethod',
+                 'autoCreate',
+                 'isActive',
+                 'lastLaunchedAt',
+                 'notes',
+                 'createdAt',
+                 'updatedAt'
+               ]) &&
+               hasAllKeys(data, [
+                 'title',
+                 'type',
+                 'category',
+                 'amount',
+                 'frequency',
+                 'nextDueDate',
+                 'isActive'
+               ]) &&
+               isStringInRange(data.title, 1, 160) &&
+               data.type in ['income', 'expense'] &&
+               isStringInRange(data.category, 1, 100) &&
+               isNonNegNumber(data.amount) &&
+               data.frequency in ['weekly', 'monthly', 'yearly'] &&
+               optNullableNumberInRange(data, 'dayOfMonth', 1, 31) &&
+               isValidIsoTimestamp(data.nextDueDate) &&
+               optNullableString(data, 'accountId', 0, 128) &&
+               optNullableString(data, 'accountName', 0, 160) &&
+               optNullableString(data, 'paymentMethod', 0, 50) &&
+               optNullableBool(data, 'autoCreate') &&
+               data.isActive is bool &&
+               optNullableIsoOrEmpty(data, 'lastLaunchedAt') &&
+               optNullableString(data, 'notes', 0, 2000) &&
+               optNullableIsoOrEmpty(data, 'createdAt') &&
+               optNullableIsoOrEmpty(data, 'updatedAt');
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(recurringId) &&
+                       isValidRecurringTransaction(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, recurringId);
+      allow update: if isMemberOfCouple(coupleId) &&
+                       isValidRecurringTransaction(incoming()) &&
+                       subcollectionIdsValidOnUpdate(incoming(), existing(), coupleId, recurringId);
+      allow delete: if isMemberOfCouple(coupleId);
+    }
+
+    // Audit Logs (append-only; getAfter() supports initial log creation inside onboarding batch)
     match /couples/{coupleId}/logs/{logId} {
-      allow list, get, create: if isMemberOfCouple(coupleId);
+      function isValidLog(data) {
+        return hasOnlyKeys(data, [
+                 'id',
+                 'coupleId',
+                 'userId',
+                 'userName',
+                 'action',
+                 'details',
+                 'timestamp'
+               ]) &&
+               hasAllKeys(data, ['userId', 'action', 'timestamp']) &&
+               isStringInRange(data.userId, 1, 128) &&
+               optNullableString(data, 'userName', 0, 256) &&
+               isStringInRange(data.action, 1, 600) &&
+               optNullableString(data, 'details', 0, 2000) &&
+               isValidIsoTimestamp(data.timestamp);
+      }
+
+      allow get, list: if isMemberOfCouple(coupleId);
+      allow create: if isMemberOfCoupleAfter(coupleId) &&
+                       isValidId(logId) &&
+                       isValidLog(incoming()) &&
+                       subcollectionIdsValidOnCreate(incoming(), coupleId, logId);
       allow update, delete: if false;
     }
   }

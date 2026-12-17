@@ -1,31 +1,180 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --primary-color: #10b981;
+  --bg-canvas: #060709;
+  --bg-surface: #0b0d11;
+  --bg-elevated: #11141a;
+  --bg-hover: #171b23;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #f4f5f7;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --accent-gold: #e5b96f;
+  --radius-card: 1.25rem;
+  --radius-control: 0.75rem;
+}
+
 @theme {
   --color-primary: var(--primary-color, #10b981);
-  --color-primary-foreground: #FFFFFF;
-  --color-accent: #10b981;
-  --color-accent-foreground: #FFFFFF;
-  
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-primary-foreground: #04110c;
+  --color-accent: var(--primary-color, #10b981);
+  --color-accent-foreground: #04110c;
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-gold: #e5b96f;
+
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
+  html {
+    background-color: var(--bg-canvas);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
   body {
-    @apply bg-[#050505] text-zinc-100 antialiased min-h-screen selection:bg-emerald-500/20 selection:text-emerald-400;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body ::selection {
+    background-color: color-mix(in srgb, var(--primary-color) 28%, transparent);
+    color: #ffffff;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.8);
+    cursor: pointer;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
   }
 }
 
-.custom-scrollbar::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+/* Reusable semantic surfaces */
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.85);
 }
+
+.surface-card-interactive {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.85);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+}
+
+.surface-card-interactive:hover {
+  border-color: var(--border-strong);
+  background-color: #0e1116;
+}
+
+.surface-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Subtle atmospheric backgrounds for Landing and Onboarding */
+.bg-grid-obsidian {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.bg-radial-emerald {
+  background-image:
+    radial-gradient(60% 45% at 50% 0%, color-mix(in srgb, var(--primary-color) 14%, transparent) 0%, transparent 70%),
+    radial-gradient(35% 30% at 88% 18%, rgba(229, 185, 111, 0.08) 0%, transparent 70%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accent helpers bound to --primary-color */
+.bg-brand {
+  background-color: var(--primary-color);
+  color: #04110c;
+}
+
+.bg-brand:hover {
+  filter: brightness(1.08);
+}
+
+.bg-brand-soft {
+  background-color: color-mix(in srgb, var(--primary-color) 12%, transparent);
+}
+
+.text-brand {
+  color: var(--primary-color);
+}
+
+.border-brand {
+  border-color: color-mix(in srgb, var(--primary-color) 32%, transparent);
+}
+
+.shadow-brand {
+  box-shadow: 0 10px 30px -10px color-mix(in srgb, var(--primary-color) 45%, transparent);
+}
+
+/* Custom thin scrollbars */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
 .custom-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 9999px;
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Shimmer for skeletons */
+@keyframes avrax-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(255, 255, 255, 0.07) 50%,
+    rgba(255, 255, 255, 0.03) 75%
+  );
+  background-size: 200% 100%;
+  animation: avrax-shimmer 1.6s ease-in-out infinite;
 }

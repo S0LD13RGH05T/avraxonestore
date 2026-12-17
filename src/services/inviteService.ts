@@ -30,6 +30,11 @@ export interface WorkspaceInvite {
 
 // Generate secure 4-digit code
 function generate4DigitCode(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return (1000 + (buf[0] % 9000)).toString();
+  }
   return Math.floor(1000 + Math.random() * 9000).toString();
 }
 
@@ -37,6 +42,14 @@ function generate4DigitCode(): string {
 function generateSecureToken(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let token = 'inv_';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i++) {
+      token += chars.charAt(bytes[i] % chars.length);
+    }
+    return token;
+  }
   for (let i = 0; i < 24; i++) {
     token += chars.charAt(Math.floor(Math.random() * chars.length));
   }
@@ -92,7 +105,11 @@ export async function getInviteByToken(token: string): Promise<WorkspaceInvite |
     
     // Check if expired
     if (invite.status === 'PENDENTE' && new Date(invite.expiresAt).getTime() < Date.now()) {
-      await updateDoc(doc(db, 'invites', invite.id), { status: 'EXPIRADO' });
+      try {
+        await updateDoc(doc(db, 'invites', invite.id), { status: 'EXPIRADO' });
+      } catch {
+        // Ignore if viewer is unauthenticated and cannot persist status update
+      }
       invite.status = 'EXPIRADO';
     }
 
@@ -121,7 +138,11 @@ export async function getInviteByCode(code: string): Promise<WorkspaceInvite | n
 
     // Check if expired
     if (new Date(invite.expiresAt).getTime() < Date.now()) {
-      await updateDoc(doc(db, 'invites', invite.id), { status: 'EXPIRADO' });
+      try {
+        await updateDoc(doc(db, 'invites', invite.id), { status: 'EXPIRADO' });
+      } catch {
+        // Ignore if viewer is unauthenticated and cannot persist status update
+      }
       return null;
     }
 
