@@ -94,6 +94,7 @@ export default function QuickActionModal({
   const [category, setCategory] = useState('Alimentação');
   const [date, setDate] = useState(getTodayIsoDate());
   const [notes, setNotes] = useState('');
+  const [showNotes, setShowNotes] = useState(false);
 
   // Structured transaction fields
   const [accountId, setAccountId] = useState('');
@@ -152,6 +153,7 @@ export default function QuickActionModal({
     setCategory(target === 'income' ? incomeCategories[0] || 'Outros' : expenseCategories[0] || 'Outros');
     setDate(getTodayIsoDate());
     setNotes('');
+    setShowNotes(false);
     setAccountId(finance.accounts[0]?.id || '');
     setPaymentMethod('pix');
     setCreditCardId(finance.creditCards[0]?.id || '');
@@ -703,13 +705,23 @@ export default function QuickActionModal({
           </div>
         )}
 
-        <Textarea
-          label="Observações (opcional)"
-          rows={2}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="Detalhes adicionais..."
-        />
+        {!showNotes ? (
+          <button
+            type="button"
+            onClick={() => setShowNotes(true)}
+            className="text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 transition-colors"
+          >
+            + Adicionar observação
+          </button>
+        ) : (
+          <Textarea
+            label="Observações (opcional)"
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Detalhes adicionais..."
+          />
+        )}
 
         <div className="flex justify-end gap-2.5 border-t border-white/[0.06] pt-4">
           <Button variant="secondary" onClick={onClose} disabled={submitting}>

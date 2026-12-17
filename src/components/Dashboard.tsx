@@ -123,8 +123,25 @@ export default function Dashboard() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const openQuickAction = (action: QuickActionType = 'expense') => {
-    setQuickActionDefault(action);
+  const getDefaultActionForTab = (tab: TabType): QuickActionType => {
+    switch (tab) {
+      case 'goals':
+        return 'goal';
+      case 'debts':
+        return 'debt';
+      case 'investments':
+        return 'investment';
+      case 'clients':
+        return 'client';
+      case 'calendar':
+        return 'commitment';
+      default:
+        return 'expense';
+    }
+  };
+
+  const openQuickAction = (action?: QuickActionType) => {
+    setQuickActionDefault(action ?? getDefaultActionForTab(activeTab));
     setShowQuickModal(true);
   };
 
@@ -426,7 +443,7 @@ export default function Dashboard() {
             </button>
             <Button
               size="sm"
-              onClick={() => openQuickAction('expense')}
+              onClick={() => openQuickAction()}
               icon={<Plus className="h-4 w-4 stroke-[2.5]" />}
               className="h-9 px-3.5 sm:px-4"
             >
